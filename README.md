@@ -157,7 +157,9 @@ You can also invite and remove friends. **Friends outside your home** gives a ho
 
 Closing the manager does not stop Skerry. The manager never shows what anyone is browsing. Windows may warn about it because the file is not signed.
 
-To build it yourself, install [Go](https://go.dev) and run `bash manager/build.sh`.
+**Updates:** when a new version is out, the manager shows **An update is ready** at the top. Press **Update** and it replaces itself, then restarts Skerry with the new version. You can also press **Check for updates**. To find out, it asks GitHub about every 20 minutes while it is open and sends nothing about you or your browsing. A download is only used if it matches the fingerprint published with it.
+
+To build it yourself, install [Go](https://go.dev) and run `bash manager/build.sh`. To publish an update, put `Skerry-Manager.exe` and `version.json` from `manager/dist` together on the `download` branch. The text in `manager/whats-new.txt` is shown to the user.
 
 ### Engine settings
 

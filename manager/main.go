@@ -62,6 +62,12 @@ type manager struct {
 	home string            // the address of this window
 	jump map[string]string // see shortcut
 	log  bytes.Buffer
+
+	finish   func()    // closes the program
+	update   *release  // a newer version, if there is one
+	checked  time.Time // when GitHub was last asked
+	checking bool
+	next     string // the program to start after this one closes
 }
 
 func main() {
@@ -95,22 +101,35 @@ func run(dir string, noWindow bool) error {
 		}
 	}
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return err
+	listener, reopened := m.reopen()
+	if listener == nil {
+		var err error
+		if listener, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+			return err
+		}
 	}
 	m.home = "http://" + listener.Addr().String()
 	address := m.home + "/#" + m.key
 	finished := make(chan struct{})
-	server := &http.Server{Handler: m.routes(listener.Addr().String(), finished, noWindow)}
+	m.finish = sync.OnceFunc(func() { close(finished) })
+	server := &http.Server{Handler: m.routes(listener.Addr().String(), noWindow)}
 	go func() { <-finished; server.Close() }()
-	if noWindow {
+	go m.afterUpdate()
+	if reopened {
+		go m.updateSkerry()
+	} else if noWindow {
 		fmt.Println(address)
 	} else if err := openWindow(address, m.shortcut(address)); err != nil {
 		return err
 	}
 	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		return err
+	}
+	m.mu.Lock()
+	next := m.next
+	m.mu.Unlock()
+	if next != "" {
+		return m.handOver(next, listener.Addr().String())
 	}
 	return nil
 }
@@ -162,14 +181,13 @@ func (m *manager) save(change func(*config)) error {
 
 // ---------------------------------------------------------------- the window
 
-func (m *manager) routes(host string, finished chan struct{}, stay bool) http.Handler {
+func (m *manager) routes(host string, stay bool) http.Handler {
 	mux := http.NewServeMux()
 	var windows atomic.Int32
-	var once sync.Once
 	closeIfUnused := func(after time.Duration) {
 		time.AfterFunc(after, func() {
 			if windows.Load() == 0 && !stay {
-				once.Do(func() { close(finished) })
+				m.finish()
 			}
 		})
 	}
@@ -226,6 +244,14 @@ func (m *manager) routes(host string, finished chan struct{}, stay bool) http.Ha
 			err = m.useRemote(r.Context(), in.URL, in.Token)
 		case "start", "stop", "restart":
 			err = m.act(r.PathValue("action"))
+		case "check-update":
+			if err = m.checkUpdate(r.Context(), true); err == nil {
+				m.mu.Lock()
+				out = map[string]bool{"found": m.update != nil}
+				m.mu.Unlock()
+			}
+		case "update":
+			err = m.install()
 		case "new-token":
 			err = m.newToken()
 		case "share":
@@ -313,6 +339,8 @@ type state struct {
 	Public  string          `json:"public"`
 	Sharing bool            `json:"sharing"`
 	Engine  json.RawMessage `json:"engine,omitempty"`
+	Version string          `json:"version"`
+	Update  *release        `json:"update"`
 }
 
 func (m *manager) state(parent context.Context) state {
@@ -320,8 +348,10 @@ func (m *manager) state(parent context.Context) state {
 	defer cancel()
 	c := m.settings()
 	m.mu.Lock()
-	s := state{Mode: c.Mode, Job: m.job, Problem: m.last, Status: "down", Text: "Skerry is off", Checks: []check{}}
+	s := state{Mode: c.Mode, Job: m.job, Problem: m.last, Status: "down", Text: "Skerry is off", Checks: []check{},
+		Version: version, Update: m.update}
 	m.mu.Unlock()
+	go m.checkUpdate(context.Background(), false)
 	if c.Mode == "" {
 		return s
 	}

@@ -34,6 +34,7 @@ dialog { border:0; border-radius:20px; padding:22px; width:min(440px,calc(100vw 
 </head>
 <body>
 <main>
+  <section id="update-box" hidden><div class="head"><h2>An update is ready</h2><button class="main" id="update">Update</button></div><p class="soft small" id="update-text"></p></section>
   <div id="setup" hidden>
     <section><h1>Skerry Manager</h1><p class="soft">Where is your Skerry?</p>
       <button class="choice" id="choose-local"><b>On this computer</b><span class="soft">Sets it up here with Docker. No codespace needed.</span></button>
@@ -46,7 +47,7 @@ dialog { border:0; border-radius:20px; padding:22px; width:min(440px,calc(100vw 
       <div class="btns"><button class="main" id="docker"></button><button class="main" id="start">Start</button><button class="main" id="open">Open Skerry</button><button id="restart">Restart</button><button id="show-token">Show key</button><button id="new-token">New token</button><button class="danger" id="stop">Stop</button><button id="codespaces">Open my codespaces</button></div></section>
     <section id="people-box"><div class="head"><h2 id="count"></h2><button id="invite">Invite</button></div><div id="people"></div></section>
     <section id="share-box"><div class="head"><h2>Friends outside your home</h2><button id="share"></button></div><p class="soft small" id="share-text"></p></section>
-    <section><h2>Is everything working?</h2><div id="checks"></div><div class="btns"><button id="details">Show details</button><button id="change">Change where Skerry is</button></div><pre id="log" hidden></pre></section>
+    <section><h2>Is everything working?</h2><div id="checks"></div><div class="btns"><button id="details">Show details</button><button id="check-update">Check for updates</button><button id="change">Change where Skerry is</button></div><pre id="log" hidden></pre></section>
   </div>
   <p class="bad" id="gone" hidden>Skerry Manager has closed. Open it again to continue. Skerry itself is not affected.</p>
 </main>
@@ -84,7 +85,9 @@ const field = (label, props) => { const i = el('input', props); return [el('labe
 function time(s) { const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60; return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : m ? `${m} min` : 'less than a minute'; }
 
 function draw(s) {
+  if (now && now.version !== s.version) return location.reload();   // the updated program has its own window page
   now = s;
+  $('update-box').hidden = !s.update || !!s.job; $('update-text').textContent = s.update?.notes || ''; $('check-update').hidden = !s.version;
   $('setup').hidden = !!s.mode; $('panel').hidden = !s.mode;
   if (!s.mode) return;
   const local = s.mode === 'local', up = s.status === 'up', busy = !!s.job, e = s.engine;
@@ -120,6 +123,7 @@ function draw(s) {
       connect: 'Docker cannot reach websites. A firewall or antivirus may be blocking it',
     }[e.problem] });
   }
+  if (s.version) checks.push({ name: 'Skerry Manager', ok: !s.update, text: s.update ? 'An update is ready' : 'Version ' + s.version.replace(/^(....)(..)(..)(..)(..)$/, '$1-$2-$3 $4:$5') });
   if (up && Number.isFinite(e.processor)) checks.push({ name: 'Processor', ok: e.processor < 85, text: `${e.processor}% busy` });
   $('checks').replaceChildren(...checks.map((c) => el('div', { className: 'row' }, el('span', { className: `dot ${c.ok ? 'ok' : 'no'}` }), el('span', { textContent: c.name }), el('span', { className: 'soft small', textContent: c.text }))));
 }
@@ -156,13 +160,18 @@ $('share').onclick = async () => {
   if (await box('Turn sharing on?', [text('Anyone with an invite link can then reach your Skerry from the internet. Their browsing uses your home connection, so only invite people you trust. Traffic passes through Cloudflare, which could technically see it.')], [['Cancel'], ['Turn on', true]])) act('share');
 };
 $('change').onclick = async () => { if (await box('Change where Skerry is?', [text('This only changes what the manager looks at. A running Skerry keeps running.')], [['Cancel'], ['Continue', true]])) act('mode', { mode: '' }); };
+$('update').onclick = async () => {
+  const restarts = now.mode === 'local' && now.status === 'up';
+  if (await box('Update now?', [text(restarts ? 'Skerry Manager updates itself, then Skerry restarts. This takes a few minutes, and anyone using it is disconnected for a moment. Your key, bookmarks and logins stay.' : 'Skerry Manager updates itself and opens again in this window.')], [['Cancel'], ['Update', true]])) act('update');
+};
+$('check-update').onclick = async () => { $('check-update').disabled = true; const r = await act('check-update'); $('check-update').disabled = false; if (r) r.found ? scrollTo({ top: 0, behavior: 'smooth' }) : tell('You are up to date', 'This is the newest Skerry Manager.'); };
 async function showLog() { if (!$('log').hidden) { const t = (await call('/log')).text || 'Nothing to show yet.'; if ($('log').textContent !== t) { $('log').textContent = t; $('log').scrollTop = 1e9; } } }
 $('details').onclick = () => { $('log').hidden = !$('log').hidden; $('details').textContent = $('log').hidden ? 'Show details' : 'Hide details'; showLog(); };
 
-let timer;
+let timer, seen = 0;
 async function refresh() {
   clearTimeout(timer);
-  try { draw(await call('/state')); await showLog(); $('gone').hidden = true; } catch { $('gone').hidden = false; $('panel').hidden = $('setup').hidden = true; }
+  try { draw(await call('/state')); seen = Date.now(); await showLog(); $('gone').hidden = true; } catch { $('gone').textContent = /update/i.test(now?.job) && Date.now() - seen < 60000 ? 'Installing the update. This window comes back by itself…' : 'Skerry Manager has closed. Open it again to continue. Skerry itself is not affected.'; $('gone').hidden = false; $('update-box').hidden = $('panel').hidden = $('setup').hidden = true; }
   clearTimeout(timer); timer = setTimeout(refresh, 3000);
 }
 fetch('/alive', { headers }).then((r) => r.text()).catch(() => {});

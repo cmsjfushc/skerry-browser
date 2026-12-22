@@ -1,0 +1,1 @@
+Skerry Manager can now update itself.
