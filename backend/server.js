@@ -11,6 +11,7 @@
 import { randomBytes } from 'node:crypto';
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
@@ -132,6 +133,7 @@ export async function createSkerry(config, hooks = {}) {
         res.setHeader('Access-Control-Allow-Origin', '*');
         return json(res, 200, { app: 'skerry-engine', version: 1 });
       }
+      if (pathname.startsWith('/api/admin/')) return await admin(pathname.slice(11), req, res);
 
       const download = pathname.match(/^\/download\/([\w-]+)$/);
       if (download && req.method === 'GET') {
@@ -163,6 +165,34 @@ export async function createSkerry(config, hooks = {}) {
       if (!res.headersSent) json(res, 400, { error: 'Bad request' }); else res.destroy();
     }
   });
+
+  // Used by Skerry Manager. Needs the owner's token. Never says what anyone is browsing.
+  async function admin(action, req, res) {
+    res.setHeader('Cache-Control', 'no-store');
+    const token = (req.headers.authorization || '').replace(/^Bearer /, '');
+    if (failures) await new Promise((r) => setTimeout(r, Math.min(5000, failures * 250)));
+    if (!token || people.find(token) !== OWNER) {
+      failures = Math.min(20, failures + 1);
+      return json(res, 401, { error: 'Wrong access token.' });
+    }
+    failures = 0;
+    if (action === 'status' && req.method === 'GET') {
+      const online = (id) => !!sessions.get(id)?.connected;
+      const memory = os.totalmem();
+      return json(res, 200, {
+        upSeconds: Math.round(process.uptime()), max: config.maxPeople, owner: { online: online(OWNER.id) },
+        people: listPeople().list, browsers: [...sessions.values()].filter((x) => x.browsing).length,
+        memory: { used: memory - os.freemem(), total: memory },
+      });
+    }
+    if (req.method !== 'POST' || !['invite', 'uninvite'].includes(action)) return json(res, 404, { error: 'Not found' });
+    let body = '';
+    for await (const chunk of req) if ((body += chunk).length > 10_000) return json(res, 413, { error: 'Too large' });
+    try {
+      const [first] = [await ownerOnly[action](JSON.parse(body))].flat();
+      return json(res, 200, first);
+    } catch (e) { return json(res, 400, { error: e.message }); }
+  }
 
   async function receiveUpload(req, res, ticket) {
     const name = path.basename(decodeURIComponent(String(req.headers['x-file-name'] || 'file')).replace(/[\0-\x1f\\]/g, '_')).slice(0, 180);

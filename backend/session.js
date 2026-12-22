@@ -244,6 +244,7 @@ export function createSession({ dataDir, torPort, config, hooks, guard, newTicke
   return {
     get running() { return !!desktopJob; },
     get connected() { return !!client; },
+    get browsing() { return !!(engines.regular || engines.onion); },
     desktop,
 
     async attach(ws, extra) {

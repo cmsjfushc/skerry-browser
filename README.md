@@ -29,6 +29,7 @@ README.md               this guide
 .nojekyll               tells GitHub Pages to publish the files as they are
 docker-compose.yml      starts the engine with Docker
 .devcontainer/          starts the engine in GitHub Codespaces
+manager/                source code of Skerry Manager for Windows
 backend/
   server.js             web server, access token, messages
   session.js            one person's browser
@@ -140,6 +141,19 @@ Everyone gets a separate Chromium with their own tabs, logins, downloads and Oni
 - **You control the engine**, so your friends must trust you too: you could technically see their data.
 - **Memory is limited.** Up to 3 people can be connected at once by default (`MAX_PEOPLE`). You can always connect. For more people, use a bigger machine.
 - **GitHub's terms** say Codespaces is for developing the project, not for hosting a service for others. For regular use by several people, run the engine on your own computer or a server (option B).
+
+## 6. Skerry Manager for Windows
+
+`Skerry-Manager.exe` shows whether Skerry is up, what is not working and how many people are on. It has two choices:
+
+- **On this computer:** sets Skerry up on your PC and gives you Start, Stop and Restart. It needs [Docker Desktop](https://www.docker.com/products/docker-desktop/), and contains everything else. The first start takes several minutes.
+- **Somewhere else:** watches a Skerry in a codespace or on a server, using its address and your own access token.
+
+You can also invite and remove friends. **Friends outside your home** gives a home Skerry a temporary public address through Cloudflare. The address changes each time sharing starts, so friends then need a new link. For a permanent address, use your own domain.
+
+Closing the manager does not stop Skerry. The manager never shows what anyone is browsing. Windows may warn about it because the file is not signed.
+
+To build it yourself, install [Go](https://go.dev) and run `bash manager/build.sh`.
 
 ### Engine settings
 

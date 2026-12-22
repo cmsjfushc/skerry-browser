@@ -262,3 +262,21 @@ test('private addresses are blocked however they are reached', async () => {
   }
   guard.stop();
 });
+
+test('the manager API needs the owner’s token and shows who is on', async () => {
+  const call = (action, token, body) => fetch(`http://127.0.0.1:${app.port}/api/admin/${action}`, {
+    method: body ? 'POST' : 'GET', body: body && JSON.stringify(body), headers: { Authorization: `Bearer ${token}` },
+  });
+  assert.equal((await call('status', 'wrong')).status, 401);
+  const invited = await (await call('invite', app.token, { name: 'Bo' })).json();
+  assert.equal((await call('status', invited.token)).status, 401, 'guests cannot use it');
+  const bo = await connect(invited.token, []);
+  const status = await (await call('status', app.token)).json();
+  assert.equal(status.owner.online, true);
+  const [person] = status.people;
+  assert.deepEqual([person.name, person.online], ['Bo', true]);
+  assert.equal(JSON.stringify(status).includes(invited.token), false);
+  assert.equal((await call('invite', app.token, { name: ' ' })).status, 400);
+  assert.deepEqual((await (await call('uninvite', app.token, { person: person.id })).json()).list, []);
+  bo.s.terminate();
+});

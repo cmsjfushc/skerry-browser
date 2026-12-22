@@ -3,3 +3,5 @@ backend/data/
 .env
 *.log
 .DS_Store
+manager/bundle/
+manager/dist/

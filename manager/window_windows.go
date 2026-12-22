@@ -1,0 +1,42 @@
+//go:build windows
+
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+)
+
+const createNoWindow = 0x08000000
+
+// quiet stops black command windows from flashing up.
+func quiet(c *exec.Cmd) *exec.Cmd {
+	c.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: createNoWindow}
+	return c
+}
+
+// openWindow shows the manager in its own window using Edge, which is part of Windows.
+func openWindow(url string) error {
+	for _, base := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles")} {
+		edge := filepath.Join(base, "Microsoft", "Edge", "Application", "msedge.exe")
+		if _, err := os.Stat(edge); base != "" && err == nil {
+			return exec.Command(edge, "--app="+url, "--window-size=560,860").Start()
+		}
+	}
+	return openLink(url)
+}
+
+func openLink(url string) error {
+	return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
+}
+
+// startDocker opens Docker Desktop if it is installed.
+func startDocker() bool {
+	exe := filepath.Join(os.Getenv("ProgramFiles"), "Docker", "Docker", "Docker Desktop.exe")
+	if _, err := os.Stat(exe); err != nil {
+		return false
+	}
+	return exec.Command(exe).Start() == nil
+}

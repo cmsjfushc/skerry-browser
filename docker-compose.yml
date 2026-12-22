@@ -19,5 +19,14 @@ services:
       TOR_SOCKS: ${TOR_SOCKS:-}
       MAX_PEOPLE: ${MAX_PEOPLE:-3}
 
+  # Optional: gives Skerry a temporary public https address through Cloudflare, for friends.
+  # Start with:  docker compose --profile share up -d     The address is in:  docker compose logs share
+  share:
+    image: cloudflare/cloudflared:latest
+    profiles: ["share"]
+    restart: "no"
+    depends_on: [skerry]
+    command: tunnel --no-autoupdate --url http://skerry:8080
+
 volumes:
   skerry-data:

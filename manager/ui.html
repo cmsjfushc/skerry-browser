@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skerry Manager</title>
+<link rel="icon" href="data:,">
+<style>
+:root { --bg:#e7edec; --card:#fff; --ink:#17282b; --soft:#52676a; --line:#d5dfdd; --accent:#c23e10; --on:#fff; --good:#1b7a57; --bad:#b3261e; --wait:#9a6700; --hover:#eef3f2; color-scheme:light; }
+@media (prefers-color-scheme:dark) { :root { --bg:#0f1b1e; --card:#1a292c; --ink:#e4edeb; --soft:#9bb0b0; --line:#2e4347; --accent:#ff8d5f; --on:#2a0f04; --good:#6fd3a5; --bad:#ff9a90; --wait:#f2c66d; --hover:#24373b; color-scheme:dark; } }
+* { box-sizing:border-box; } [hidden] { display:none !important; }
+body { margin:0; background:var(--bg); color:var(--ink); font:15px/1.5 "Segoe UI Variable Text","Segoe UI",system-ui,sans-serif; }
+main { max-width:620px; margin:0 auto; padding:22px 18px 40px; }
+h1,h2,p { margin:0; } h2 { font-size:16px; font-weight:650; }
+section { background:var(--card); border-radius:18px; padding:18px 20px; margin-top:14px; }
+.hero { display:flex; align-items:center; gap:18px; } .hero h1 { font-size:26px; letter-spacing:-.02em; line-height:1.2; } .hero > div { min-width:0; overflow-wrap:anywhere; }
+.lamp { width:54px; height:54px; border-radius:50%; flex:none; background:var(--soft); box-shadow:inset 0 0 0 9px var(--card), 0 0 0 3px var(--soft); }
+.up .lamp { background:var(--good); box-shadow:inset 0 0 0 9px var(--card), 0 0 0 3px var(--good); }
+.problem .lamp { background:var(--bad); box-shadow:inset 0 0 0 9px var(--card), 0 0 0 3px var(--bad); }
+.busy .lamp { background:var(--wait); box-shadow:inset 0 0 0 9px var(--card), 0 0 0 3px var(--wait); animation:p 1s infinite alternate; } @keyframes p { to { opacity:.4; } }
+@media (prefers-reduced-motion:reduce) { .lamp { animation:none !important; } }
+.soft { color:var(--soft); } .small { font-size:13px; } .bad { color:var(--bad); }
+.btns { display:flex; flex-wrap:wrap; gap:8px; margin-top:16px; }
+button { font:inherit; font-weight:600; color:inherit; border:0; border-radius:11px; padding:9px 16px; background:var(--bg); cursor:pointer; } button:hover { filter:brightness(.96); } button:disabled { opacity:.45; cursor:default; }
+button.main { background:var(--accent); color:var(--on); } button.danger { color:var(--bad); } :focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.row { display:flex; align-items:center; gap:12px; padding:9px 0; border-top:1px solid var(--line); } .row:first-child { border:0; } .row > span:nth-child(2) { flex:1; min-width:0; overflow-wrap:anywhere; }
+.dot { width:10px; height:10px; border-radius:50%; background:var(--soft); flex:none; } .dot.ok { background:var(--good); } .dot.no { background:var(--bad); }
+.head { display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; gap:10px; }
+input { font:inherit; color:inherit; width:100%; padding:10px 13px; border-radius:11px; border:1px solid var(--line); background:var(--hover); margin-top:4px; } label { display:block; margin-top:12px; font-weight:600; font-size:13px; }
+.choice { display:block; width:100%; text-align:left; padding:16px 18px; margin-top:10px; background:var(--hover); font-weight:400; } .choice b { display:block; font-size:16px; }
+pre { max-height:260px; overflow:auto; background:var(--hover); padding:12px; border-radius:11px; font:12px/1.5 Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere; margin:12px 0 0; }
+dialog { border:0; border-radius:20px; padding:22px; width:min(440px,calc(100vw - 30px)); background:var(--card); color:var(--ink); } dialog::backdrop { background:rgb(8 20 24 / .5); } dialog .btns { justify-content:flex-end; }
+</style>
+</head>
+<body>
+<main>
+  <div id="setup" hidden>
+    <section><h1>Skerry Manager</h1><p class="soft">Where is your Skerry?</p>
+      <button class="choice" id="choose-local"><b>On this computer</b><span class="soft">Sets it up here with Docker. No codespace needed.</span></button>
+      <button class="choice" id="choose-remote"><b>Somewhere else</b><span class="soft">Watch one that runs in a codespace or on a server.</span></button>
+    </section>
+  </div>
+  <div id="panel" hidden>
+    <section><div class="hero" id="hero" role="status"><div class="lamp"></div><div><h1 id="text"></h1><p class="soft" id="detail"></p></div></div>
+      <p class="bad" id="problem" hidden></p>
+      <div class="btns"><button class="main" id="docker"></button><button class="main" id="start">Start</button><button class="main" id="open">Open Skerry</button><button id="restart">Restart</button><button class="danger" id="stop">Stop</button><button id="codespaces">Open my codespaces</button></div></section>
+    <section id="people-box"><div class="head"><h2 id="count"></h2><button id="invite">Invite</button></div><div id="people"></div></section>
+    <section id="share-box"><div class="head"><h2>Friends outside your home</h2><button id="share"></button></div><p class="soft small" id="share-text"></p></section>
+    <section><h2>Is everything working?</h2><div id="checks"></div><div class="btns"><button id="details">Show details</button><button id="change">Change where Skerry is</button></div><pre id="log" hidden></pre></section>
+  </div>
+  <p class="bad" id="gone" hidden>Skerry Manager has closed. Open it again to continue. Skerry itself is not affected.</p>
+</main>
+<dialog id="dialog"></dialog>
+<script>
+'use strict';
+const $ = (id) => document.getElementById(id);
+const key = location.hash.slice(1) || sessionStorage.getItem('key');
+sessionStorage.setItem('key', key); history.replaceState(null, '', '/');
+const headers = { 'X-Key': key };
+let now = null;
+
+function el(tag, props = {}, ...kids) { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(Boolean)); return e; }
+async function call(path, body) {
+  const r = await fetch(path, body ? { method: 'POST', headers, body: JSON.stringify(body) } : { headers });
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error);
+  return data;
+}
+async function act(name, body = {}) { try { return await call(`/do/${name}`, body); } catch (e) { tell('That did not work', e.message); return null; } finally { refresh(); } }
+
+function box(title, kids, buttons) {
+  return new Promise((resolve) => {
+    const d = $('dialog'); const end = (v) => { d.close(); resolve(v); };
+    d.oncancel = () => resolve(null);
+    d.replaceChildren(el('form', { onsubmit: (e) => { e.preventDefault(); end(true); } }, el('h2', { textContent: title }), ...kids,
+      el('div', { className: 'btns' }, ...buttons.map(([t, main]) => el('button', { type: main ? 'submit' : 'button', className: main ? 'main' : '', textContent: t, onclick: main ? null : () => end(null) })))));
+    d.showModal(); (d.querySelector('input') || d.querySelector('.main')).focus();
+  });
+}
+const text = (t, c = '') => el('p', { textContent: t, className: c });
+const tell = (title, t) => box(title, [text(t)], [['OK', true]]);
+const field = (label, props) => { const i = el('input', props); return [el('label', {}, label, i), i]; };
+
+function time(s) { const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 24, m = Math.floor(s / 60) % 60; return d ? `${d} d ${h} h` : h ? `${h} h ${m} min` : m ? `${m} min` : 'less than a minute'; }
+
+function draw(s) {
+  now = s;
+  $('setup').hidden = !!s.mode; $('panel').hidden = !s.mode;
+  if (!s.mode) return;
+  const local = s.mode === 'local', up = s.status === 'up', busy = !!s.job, e = s.engine;
+  $('hero').className = `hero ${s.status}`;
+  if ($('text').textContent !== s.text) $('text').textContent = s.text;
+  document.title = `${up ? '●' : '○'} ${s.text}`;
+  $('detail').textContent = up ? `Running for ${time(e.upSeconds)}. Memory: ${(e.memory.used / 1e9).toFixed(1)} of ${(e.memory.total / 1e9).toFixed(1)} GB.` : local ? 'On this computer' : s.address;
+  $('problem').hidden = !s.problem || busy; $('problem').textContent = s.problem;
+  const running = local && s.checks.some((c) => c.name === 'Skerry program' && c.ok);
+  $('docker').hidden = !local || s.docker === 'ready' || busy; $('docker').textContent = s.docker === 'missing' ? 'Get Docker Desktop' : 'Start Docker';
+  $('start').hidden = !local || s.docker !== 'ready' || running || busy;
+  $('open').hidden = !up; $('restart').hidden = $('stop').hidden = !running || busy; $('codespaces').hidden = local || !/\.app\.github\.dev$/.test(s.address);
+
+  $('people-box').hidden = !up; $('share-box').hidden = !local || !up;
+  if (up) {
+    const all = [{ name: 'You', online: e.owner.online }, ...e.people];
+    const on = all.filter((p) => p.online).length;
+    $('count').textContent = on === 0 ? 'Nobody is on right now' : on === 1 ? '1 person is on right now' : `${on} people are on right now`;
+    $('people').replaceChildren(...all.map((p) => el('div', { className: 'row' }, el('span', { className: `dot ${p.online ? 'ok' : ''}` }), el('span', { textContent: p.name }), el('span', { className: 'soft small', textContent: p.online ? 'On now' : 'Not on' }),
+      p.id && el('button', { className: 'danger', textContent: 'Remove', ariaLabel: `Remove ${p.name}`, onclick: () => remove(p) }))));
+    $('share').textContent = s.sharing ? 'Turn off' : 'Turn on'; $('share').disabled = busy;
+    $('share-text').textContent = !s.sharing ? 'Off. Skerry only opens on this computer. Turning this on gives it a temporary public address through Cloudflare.'
+      : s.public ? `On: ${s.public}. This address changes each time sharing starts, so friends then need a new link.` : 'On. Waiting for the address…';
+  }
+  $('checks').replaceChildren(...s.checks.map((c) => el('div', { className: 'row' }, el('span', { className: `dot ${c.ok ? 'ok' : 'no'}` }), el('span', { textContent: c.name }), el('span', { className: 'soft small', textContent: c.text }))));
+}
+
+async function remove(p) { if (await box(`Remove ${p.name}?`, [text('Their link stops working straight away, and their logins and downloads are deleted.')], [['Cancel'], ['Remove', true]])) act('uninvite', { person: p.id }); }
+$('invite').onclick = async () => {
+  const [label, name] = field('Their name', { maxLength: 40 });
+  const warn = now.mode === 'local' && !now.public && text('Sharing is off, so this link will only work on this computer. Turn on “Friends outside your home” first.', 'bad small');
+  if (!await box('Invite a friend', [warn, label], [['Cancel'], ['Make link', true]]) || !name.value.trim()) return;
+  const made = await act('invite', { name: name.value });
+  if (!made) return;
+  const [linkLabel, link] = field('Send this only to them', { value: made.link, readOnly: true });
+  link.onfocus = () => link.select();
+  const copy = el('button', { type: 'button', textContent: 'Copy', onclick: async () => { link.select(); await navigator.clipboard.writeText(made.link); copy.textContent = 'Copied'; } });
+  await box(`Link for ${made.name}`, [linkLabel, el('div', { className: 'btns' }, copy), text('It is shown once and works like a password.', 'soft small')], [['Done', true]]);
+};
+$('choose-local').onclick = () => act('mode', { mode: 'local' });
+$('choose-remote').onclick = async () => {
+  const [a, address] = field('Skerry address', { placeholder: 'https://…app.github.dev' });
+  const [b, token] = field('Access token (your own, not a friend’s)', { type: 'password', autocomplete: 'off' });
+  if (await box('Connect to your Skerry', [a, b, text('For a codespace, port 8080 must be Public.', 'soft small')], [['Cancel'], ['Connect', true]])) act('remote', { url: address.value, token: token.value });
+};
+for (const name of ['start', 'open', 'restart', 'docker', 'codespaces']) $(name).onclick = () => act(name);
+$('stop').onclick = async () => { const on = now.engine?.people.filter((p) => p.online).length; if (await box('Stop Skerry?', [text(on ? `${on} friend${on > 1 ? 's are' : ' is'} using it now and will be cut off.` : 'You can start it again any time.')], [['Cancel'], ['Stop', true]])) act('stop'); };
+$('share').onclick = async () => {
+  if (now.sharing) return act('unshare');
+  if (await box('Turn sharing on?', [text('Anyone with an invite link can then reach your Skerry from the internet. Their browsing uses your home connection, so only invite people you trust. Traffic passes through Cloudflare, which could technically see it.')], [['Cancel'], ['Turn on', true]])) act('share');
+};
+$('change').onclick = async () => { if (await box('Change where Skerry is?', [text('This only changes what the manager looks at. A running Skerry keeps running.')], [['Cancel'], ['Continue', true]])) act('mode', { mode: '' }); };
+async function showLog() { if (!$('log').hidden) { const t = (await call('/log')).text || 'Nothing to show yet.'; if ($('log').textContent !== t) { $('log').textContent = t; $('log').scrollTop = 1e9; } } }
+$('details').onclick = () => { $('log').hidden = !$('log').hidden; $('details').textContent = $('log').hidden ? 'Show details' : 'Hide details'; showLog(); };
+
+let timer;
+async function refresh() {
+  clearTimeout(timer);
+  try { draw(await call('/state')); await showLog(); $('gone').hidden = true; } catch { $('gone').hidden = false; $('panel').hidden = $('setup').hidden = true; }
+  clearTimeout(timer); timer = setTimeout(refresh, 3000);
+}
+fetch('/alive', { headers }).then((r) => r.text()).catch(() => {});
+refresh();
+</script>
+</body>
+</html>
