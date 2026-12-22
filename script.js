@@ -87,10 +87,13 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const savedSettings = store.get('settings', {});
 // Left over from versions that had Onion Mode.
 delete savedSettings.onionShortcuts;
-if (savedSettings.shortcuts) savedSettings.shortcuts = savedSettings.shortcuts.filter((s) => !/^https?:\/\/(www\.)?onionsearchengine\.com/.test(s.url));
+if (Array.isArray(savedSettings.shortcuts)) savedSettings.shortcuts = savedSettings.shortcuts.filter((s) => !/^https?:\/\/(www\.)?onionsearchengine\.com/.test(s.url));
 const settings = { ...DEFAULTS, ...savedSettings };
-let bookmarks = store.get('bookmarks', []);
-let history = store.get('history', []);
+if (!(settings.search in SEARCH)) settings.search = DEFAULTS.search;
+if (!Array.isArray(settings.shortcuts)) settings.shortcuts = DEFAULTS.shortcuts;
+const savedList = (key) => { const list = store.get(key, []); return Array.isArray(list) ? list.filter((entry) => typeof entry?.url === 'string') : []; };
+let bookmarks = savedList('bookmarks');
+let history = savedList('history');
 
 function setSetting(key, value) {
   settings[key] = value;
@@ -155,6 +158,7 @@ const engine = {
     try { socket = new WebSocket(`${this.url.replace(/^http/, 'ws')}/engine`); } catch { this.setState('lost'); return; }
     this.socket = socket;
     socket.binaryType = 'arraybuffer';
+    setTimeout(() => { if (socket.readyState === WebSocket.CONNECTING) socket.close(); }, 15_000);   // no answer: try again
     socket.onopen = () => socket.send(JSON.stringify({ t: 'hello', token }));
     socket.onmessage = (e) => (typeof e.data === 'string' ? receive(JSON.parse(e.data)) : receiveBinary(e.data));
     socket.onclose = (e) => {
@@ -1898,31 +1902,39 @@ async function oneAddress() {
   return true;
 }
 
+/** One part of starting up. If it fails, the rest still runs, so nobody is left with an empty window. */
+function step(work) { try { return work(); } catch (e) { console.error(e); return undefined; } }
+
 async function start() {
   if (await oneAddress()) return;
-  applySettings();
-  checkAway();
-  const saved = settings.restoreTabs ? store.get('tabs', null) : null;
-  for (const t of saved?.list || []) {
-    if (t.view === 'web' ? /^https?:/.test(t.url) : t.view in PAGES) {
-      addTab({ id: t.id, mode: 'regular', url: t.url, title: t.title, view: t.view, ...(t.view === 'web' ? { trail: [t.url], position: 0 } : {}) });
-    }
-  }
-
   // A link such as https://engine/#token=… connects by itself. The token is removed from the address straight away.
   const linkToken = new URLSearchParams(location.hash.slice(1)).get('token');
-  if (linkToken) window.history.replaceState(null, '', location.pathname);
-  if (/^https?:$/.test(location.protocol) && !location.hostname.endsWith('.github.io')) {
-    try { sameOriginEngine = (await (await fetch('/api/health')).json()).app === 'skerry-engine'; } catch { /* an ordinary web host */ }
-  }
-  if (sameOriginEngine && (linkToken || settings.engineUrl === location.origin || !settings.engineUrl)) {
-    const token = linkToken || engine.token();
-    if (token) connectTo(location.origin, token, linkToken ? true : !!store.get('token', ''));
-    else setTimeout(connectDialog);
-  } else if (settings.engineUrl && engine.token()) engine.connect(settings.engineUrl, engine.token());
+  if (linkToken) step(() => window.history.replaceState(null, '', location.pathname));
 
-  const tab = findTab(saved?.current) || modeTabs()[0];
-  if (tab) showTab(tab); else newTab('regular');
+  step(applySettings);
+  step(checkAway);
+  const saved = step(() => (settings.restoreTabs ? store.get('tabs', null) : null));
+  step(() => {
+    for (const t of saved?.list || []) {
+      if (t?.view === 'web' ? /^https?:/.test(t.url) : t?.view in PAGES) {
+        addTab({ id: t.id, mode: 'regular', url: t.url, title: t.title, view: t.view, ...(t.view === 'web' ? { trail: [t.url], position: 0 } : {}) });
+      }
+    }
+  });
+  // Show something before asking the network anything: an answer can be slow or never come.
+  step(() => { const tab = findTab(saved?.current) || modeTabs()[0]; if (tab) showTab(tab); else newTab('regular'); });
+
+  const web = /^https?:$/.test(location.protocol) && !location.hostname.endsWith('.github.io');
+  const here = web && (linkToken || settings.engineUrl === location.origin || !settings.engineUrl);
+  const token = linkToken || engine.token();
+  if (here && token) {
+    sameOriginEngine = true;
+    connectTo(location.origin, token, linkToken ? true : !!store.get('token', ''));
+  } else if (settings.engineUrl && token) engine.connect(settings.engineUrl, token);
+  if (web && !sameOriginEngine) {
+    try { sameOriginEngine = (await (await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(5000) })).json()).app === 'skerry-engine'; } catch { /* an ordinary web host */ }
+    if (sameOriginEngine && here && !engine.token()) connectDialog();
+  }
 }
 
 start();
