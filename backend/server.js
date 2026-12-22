@@ -16,6 +16,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { BlockList } from './blocklist.js';
+import { Accounts } from './google.js';
 import { startGuard } from './guard.js';
 import { Movies } from './movies.js';
 import { OWNER, People } from './people.js';
@@ -78,6 +79,7 @@ export async function createSkerry(config, hooks = {}) {
   const vpn = config.allowPrivateNetwork || ownProxy ? null : new Vpn({ dataDir: config.dataDir, log, ...hooks.vpn });
   const blockList = new BlockList(config.dataDir, hooks.adultSites);
   const guard = vpn && await startGuard(vpn, blockList);
+  const accounts = new Accounts(config.dataDir, token, { connect: guard?.connect, ...hooks.google });
   const movies = new Movies(config.dataDir);
   const tickets = new Map();       // one-time links for downloads and uploads
   const sessions = new Map();      // person id -> that person's own browser
@@ -112,7 +114,7 @@ export async function createSkerry(config, hooks = {}) {
     return true;
   }
 
-  const listPeople = () => ({ t: 'people', list: people.guests.map(({ id, name }) => ({ id, name, online: !!sessions.get(id)?.connected })) });
+  const listPeople = () => ({ t: 'people', list: people.guests.map(({ id, name }) => ({ id, name, email: accounts.email(id), online: !!sessions.get(id)?.connected })) });
   const ownerOnly = {
     people: () => listPeople(),
     vpn({ file, on: wanted, forget }) {
@@ -123,6 +125,19 @@ export async function createSkerry(config, hooks = {}) {
         if (wanted === false) vpn.turnOff(); else vpn.turnOn();
       }
       return [];
+    },
+    google: () => accounts.describe(),
+    googleSetUp(m) { accounts.setUp(m); return accounts.describe(); },
+    googleRequire({ on: wanted }) { accounts.require(wanted); return accounts.describe(); },
+    googleForget() { accounts.forget(); return accounts.describe(); },
+    googleCancel(m, ws) { ws.googleTurn = (ws.googleTurn || 0) + 1; return []; },
+    async googleLink(m, ws) {
+      const identity = await googleSignIn(ws);
+      if (!identity) return [];
+      const first = !accounts.ready;
+      try { accounts.link(OWNER.id, identity); } catch (e) { return { t: 'googleError', message: e.message }; }
+      if (first) accounts.require(true);
+      return [{ t: 'googleDone' }, accounts.describe()];
     },
     movies: () => movies.describe(),
     movieAdd({ ref, name, size }) {
@@ -136,12 +151,14 @@ export async function createSkerry(config, hooks = {}) {
       saveToken(config, next);           // first, so a failed write leaves the old token working
       token = next;
       people.renewOwner(token);
+      accounts.ownerChanged(token);
       movies.newKey();
       return [{ t: 'renewed', token }, movies.describe()];
     },
     invite: ({ name }) => { const { token: secret, name: clean } = people.add(name); return [{ t: 'invited', name: clean, token: secret }, listPeople()]; },
     async uninvite({ person }) {
       if (!people.remove(String(person))) return listPeople();
+      accounts.remove(person);
       const session = sessions.get(person);
       sessions.delete(person);
       await session?.close(4003);
@@ -166,7 +183,7 @@ export async function createSkerry(config, hooks = {}) {
 
       if (pathname === '/api/health') {
         res.setHeader('Access-Control-Allow-Origin', '*');
-        return json(res, 200, { app: 'skerry-engine', version: 1 });
+        return json(res, 200, { app: 'skerry-engine', version: 1, google: accounts.ready });
       }
       if (pathname.startsWith('/api/admin/')) return await admin(pathname.slice(11), req, res);
 
@@ -277,7 +294,28 @@ export async function createSkerry(config, hooks = {}) {
 
   let failures = 0;
 
+  /** Runs one sign-in. Problems are shown in the sign-in window, so the answer is then null. */
+  async function googleSignIn(ws) {
+    const turn = ws.googleTurn = (ws.googleTurn || 0) + 1;        // starting again, or cancelling, ends the one before
+    const tell = (m) => { if (ws.readyState === 1) ws.send(JSON.stringify(m)); };
+    const wanted = () => ws.readyState === 1 && ws.googleTurn === turn;
+    try { return await accounts.signIn(tell, wanted); } catch (e) { if (wanted()) tell({ t: 'googleError', message: e.message }); return null; }
+  }
+
+  /** For someone who still has to sign in. person is known when they came with an invite link. */
+  async function admit(ws, person) {
+    const identity = await googleSignIn(ws);
+    if (!identity || ws.readyState !== 1) return;
+    try {
+      if (person && people.has(person.id)) accounts.link(person.id, identity);
+      const id = person ? person.id : accounts.personOf(identity);
+      if (!id || !people.has(id)) throw new Error('This Google account has not been invited. Ask for an invite link and open that first.');
+      ws.send(JSON.stringify({ t: 'googleDone', token: accounts.addDevice(id) }));
+    } catch (e) { ws.send(JSON.stringify({ t: 'googleError', message: e.message })); }
+  }
+
   function onSocket(ws) {
+    let visitor = null;            // waiting to sign in with Google
     let person = null;
     let session = null;
     const deadline = setTimeout(() => ws.close(4001, 'No token'), 10_000);
@@ -291,19 +329,32 @@ export async function createSkerry(config, hooks = {}) {
       try {
         if (session) {
           if (person.owner && Object.hasOwn(ownerOnly, m.t)) {
-            for (const reply of [await ownerOnly[m.t](m)].flat()) if (ws.readyState === 1) ws.send(JSON.stringify(reply));
+            for (const reply of [await ownerOnly[m.t](m, ws)].flat()) if (ws.readyState === 1) ws.send(JSON.stringify(reply));
             return;
           }
           return await session.handle(ws, m);
         }
         clearTimeout(deadline);
+        if (m.t === 'googleCancel') { ws.googleTurn = (ws.googleTurn || 0) + 1; return; }
+        if (visitor) { if (m.t === 'googleStart') await admit(ws, visitor.person); return; }
+        if (m.t === 'hello' && m.google === true && !m.token && accounts.ready) {
+          visitor = { person: null };
+          setTimeout(() => { if (!session) ws.close(4001, 'Not signed in'); }, 40 * 60_000).unref();
+          return await admit(ws, null);
+        }
         if (failures) await new Promise((r) => setTimeout(r, Math.min(5000, failures * 250))); // slows guessing
-        const found = m.t === 'hello' ? people.find(m.token) : null;
+        const byKey = m.t === 'hello' ? people.find(m.token) : null;
+        const found = byKey || (m.t === 'hello' ? people.get(accounts.find(m.token)) : null);
         if (!found) {
           failures = Math.min(20, failures + 1);
           return ws.close(4003, 'Wrong token');
         }
         failures = 0;
+        if (byKey && !byKey.owner && accounts.required) {      // an invite link alone is not enough
+          visitor = { person: byKey };
+          setTimeout(() => { if (!session) ws.close(4001, 'Not signed in'); }, 40 * 60_000).unref();
+          return ws.send(JSON.stringify({ t: 'googleNeeded', name: byKey.name }));
+        }
         if (!await makeRoom(found)) return ws.close(4008, 'Full');
         if (ws.readyState !== 1 || session) return;
         person = found;

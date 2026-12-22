@@ -10,6 +10,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import WebSocket from 'ws';
 import { startDesktop } from './session.js';
+import { Accounts, readIdentity } from './google.js';
 import { Saved } from './saved.js';
 import { Movies } from './movies.js';
 import { Engine, findAdBlocker } from './engine.js';
@@ -592,5 +593,30 @@ test('bookmarks and settings are kept per person, and only in a safe form', () =
   for (const key of ['history', '__proto__', 'constructor']) assert.throws(() => saved.put(key, []));
   saved.forget();
   assert.deepEqual(new Saved(folder).describe().items, {});
+  rmSync(folder, { recursive: true });
+});
+
+test('Google accounts: only checked answers count, and each belongs to one person', () => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'skerry-google-'));
+  const id = '123456-abc.apps.googleusercontent.com';
+  const card = (o) => `x.${Buffer.from(JSON.stringify({ aud: id, iss: 'https://accounts.google.com', exp: Date.now() / 1000 + 60, sub: '1', email: 'a@example.com', ...o })).toString('base64url')}.x`;
+  assert.deepEqual(readIdentity(card({}), id), { sub: '1', email: 'a@example.com' });
+  for (const bad of [{ aud: 'other' }, { iss: 'https://evil.example' }, { iss: 'https://accounts.google.com.evil.example' }, { exp: 1 }, { sub: '' }]) assert.throws(() => readIdentity(card(bad), id));
+  const a = new Accounts(folder, 'key one');
+  assert.throws(() => a.setUp({ id: 'nope', secret: 'GOCSPX-1234567890' }));
+  a.setUp({ id, secret: 'GOCSPX-1234567890' });
+  assert.throws(() => a.require(true), /own Google account/);
+  a.link('owner', { sub: '1', email: '' }); a.require(true); a.link('friend', { sub: '2', email: '' });
+  assert.throws(() => a.link('friend', { sub: '3' }), /different Google/);
+  assert.throws(() => a.link('other', { sub: '1' }), /someone else/);
+  const mine = a.addDevice('owner'), theirs = a.addDevice('friend');
+  assert.equal(a.find(mine), 'owner'); assert.equal(a.find('x'), null); assert.equal(a.find(undefined), null);
+  assert.ok(!readFileSync(path.join(folder, 'accounts.json'), 'utf8').includes(mine));
+  assert.equal(new Accounts(folder, 'key one').find(mine), 'owner');
+  const later = new Accounts(folder, 'key two');
+  assert.equal(later.find(mine), null, 'a new key signs the owner out everywhere');
+  assert.equal(later.find(theirs), 'friend');
+  later.remove('friend'); assert.equal(later.find(theirs), null); assert.equal(later.personOf({ sub: '2' }), null);
+  assert.ok(!JSON.stringify(later.describe()).includes('GOCSPX'));
   rmSync(folder, { recursive: true });
 });

@@ -179,6 +179,21 @@ Set these as environment variables, or in a `.env` file next to `docker-compose.
 
 ---
 
+
+### Sign in with Google (optional)
+
+You and your friends can sign in with a Google account instead of keys. Google needs to know your Skerry first, which is free:
+
+1. Open <https://console.cloud.google.com/auth/clients> with your own Google account and make a project, for example `Skerry`.
+2. If it asks, press **Get started**: app name `Skerry`, your email address, **External**, then create it.
+3. Press **Create client**, choose **TVs and Limited Input devices**, and create it. Copy the **client ID** and the **client secret**. The secret is a password: do not put it in this repository.
+4. Under **Audience**, press **Publish app**, or add each friend's Google address as a test user.
+5. In Skerry open **Settings, Google sign-in, Set up**, paste both, then press **Sign in with Google**.
+
+From then on a friend opens the invite link once and signs in. On other devices they only need their Google account. An account that was not invited is refused. Your key keeps working, so you cannot be locked out.
+
+Skerry asks Google for the account's number and email address only. Both are saved in `accounts.json` on your engine's computer, next to the client secret. Google learns that the account uses your Skerry. It does not get bookmarks or browsing from Skerry. Requests to Google go through the VPN when it is on.
+
 ## 3D pages and games
 
 Web games run on the engine. When a game takes control of the mouse:

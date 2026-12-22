@@ -152,26 +152,30 @@ const engine = {
 
   token() { return sessionStorage.getItem('skerry.token') || store.get('token', ''); },
 
-  connect(url, token) {
+  /** google: sign in with Google instead of a token. */
+  connect(url, token, google = false) {
     clearTimeout(this.timer);
     if (this.socket) { this.socket.onclose = null; this.socket.close(); }
     this.url = url.replace(/\/+$/, '');
     this.secret = token;
+    this.googleGuest = false;
     this.setState('connecting');
     let socket;
     try { socket = new WebSocket(`${this.url.replace(/^http/, 'ws')}/engine`); } catch { this.setState('lost'); return; }
     this.socket = socket;
     socket.binaryType = 'arraybuffer';
     setTimeout(() => { if (socket.readyState === WebSocket.CONNECTING) socket.close(); }, 15_000);   // no answer: try again
-    socket.onopen = () => socket.send(JSON.stringify({ t: 'hello', token }));
+    socket.onopen = () => socket.send(JSON.stringify({ t: 'hello', token, google }));
     socket.onmessage = (e) => (typeof e.data === 'string' ? receive(JSON.parse(e.data)) : receiveBinary(e.data));
     socket.onclose = (e) => {
       this.vpn = null;
+      this.google = null;
+      closeModal('google');
       if (e.code === 4003) return this.setState('denied');
       if (e.code === 4000) return this.setState('elsewhere');
       if (e.code === 4008) return this.setState('full');
       this.setState('lost');
-      this.timer = setTimeout(() => this.connect(url, this.secret), Math.min(15000, 1000 * 2 ** this.retry++));
+      this.timer = setTimeout(() => this.connect(url, this.secret, google), Math.min(15000, 1000 * 2 ** this.retry++));
     };
   },
 
@@ -212,7 +216,7 @@ function receive(m) {
       engine.vpn = m.vpn || null;
       engine.adBlock = m.adBlock;
       sendAdBlock();
-      if (engine.owner) engine.send('movies');
+      if (engine.owner) { engine.send('movies'); engine.send('google'); }
       if (m.cleared) clearLocal();
       syncAutoClear(m.autoClear);
       engine.send('people');
@@ -253,6 +257,14 @@ function receive(m) {
     case 'vpn': vpnChanged(m); break;
     case 'movies': movies.info = m; drawMovies(); break;
     case 'movieAdded': movies.waiting.get(m.ref)?.(m); movies.waiting.delete(m.ref); break;
+    case 'google': engine.google = m; if (currentTab()?.view === 'settings') renderPage(); break;
+    case 'googleNeeded': googleWelcome(m.name); break;
+    case 'googleCode': googleCode(m); break;
+    case 'googleDone':
+      closeModal('google');
+      if (m.token) connectTo(engine.url, m.token, true); else toast('You are signed in with Google');
+      break;
+    case 'googleError': closeModal('google'); googleProblem(m.message); break;
     case 'renewed': tokenRenewed(m.token); break;
     case 'invited': showInvite(m.name, m.token); break;
     case 'wiped': engine.files.clear(); if (currentTab()?.view === 'downloads') renderPage(); toast('Cookies, cache and site logins were deleted from the engine.'); break;
@@ -828,6 +840,7 @@ const PAGES = {
       engine.ready && engine.owner && group('Friends', 'Everyone you invite gets a separate browser with their own tabs, logins and downloads. They cannot see yours.',
         h('div', { id: 'people' }, peopleRows()),
         h('div', { className: 'row' }, h('div', {}, 'Invite someone', h('small', {}, 'Makes a private link for one person.')), h('button', { className: 'btn main', onclick: invite }, 'Invite'))),
+      engine.ready && engine.owner && engine.google && group('Google sign-in', 'You and your friends sign in with a Google account instead of keys. Your key from Skerry Manager always keeps working, so you cannot be locked out.', ...googleRows()),
       group('Search', '',
         choice('search', 'Search engine', '', Object.fromEntries(Object.entries(SEARCH).map(([k, v]) => [k, v.name]))),
         toggle('suggestions', 'Suggestions from the search engine', 'Sends what you type to your search engine through your engine. Never used in private tabs. Suggestions from your own history and bookmarks always work.')),
@@ -1589,7 +1602,7 @@ function menu(items, x, y, kind = '') {
 }
 
 let finishModal = null;
-function closeModal(kind) { if ($('#dialog').open && $('#dialog').dataset.kind === kind) finishModal?.(null); }
+function closeModal(kind) { if ($('#dialog').open && $('#dialog').dataset.kind === kind) finishModal?.(undefined); }   // null means the person closed it
 
 /** Shows a dialog and resolves with the value of the pressed button. */
 async function modal(title, body, buttons, kind = '') {
@@ -1617,6 +1630,58 @@ async function formBox(title, fields, action, extra) {
   return { ...Object.fromEntries(Object.entries(inputs).map(([k, el]) => [k, el.value])), extra: result === 'extra' };
 }
 
+// ---------- sign in with Google (backend/google.js) ----------
+
+const googleSay = (t) => { if (engine.socket?.readyState === 1) engine.socket.send(JSON.stringify({ t })); };   // also before signing in is finished
+const googleStart = () => (engine.ready ? engine.send('googleLink') : engine.googleGuest ? googleSay('googleStart') : engine.connect(engine.url, '', true));
+
+async function googleWelcome(name) {
+  engine.googleGuest = true;
+  const answer = await modal(`Hi ${name}`, [h('p', {}, 'Sign in with your Google account to use Skerry. Next time, and on your other devices, you only need your Google account.'),
+    h('p', { className: 'soft' }, 'Skerry gets your email address, nothing else. The person who invited you can see it.')], [['Not now', null], ['Continue with Google', true, 'main']], 'google');
+  if (answer) googleStart(); else if (answer === null) engine.disconnect();
+}
+
+async function googleCode({ code, url }) {
+  if (!/^https:\/\/(www\.)?google\.com\//.test(url)) return;
+  const turn = googleCode.turn = (googleCode.turn || 0) + 1;
+  closeModal('google');
+  const box = h('input', { className: 'field code', readOnly: true, value: code, 'aria-label': 'Your code', onfocus: (e) => e.target.select() });
+  const answer = await modal('Sign in with Google', [h('p', {}, '1. Copy this code.\n2. Open Google, paste the code and choose your account.\n3. Come back here. Skerry carries on by itself.'), box,
+    h('div', { className: 'btns' }, h('button', { type: 'button', className: 'btn', onclick: () => copyText(code) }, 'Copy code'),
+      h('a', { className: 'btn main', href: url, target: '_blank', rel: 'noopener noreferrer' }, 'Open Google')),
+    h('p', { className: 'soft' }, 'Only enter a code that you see in your own Skerry. Never enter one that somebody sends you.')], [['Cancel', null]], 'google');
+  if (turn !== googleCode.turn || answer === undefined) return;
+  googleSay('googleCancel');
+  if (!engine.ready) engine.disconnect();
+}
+
+async function googleProblem(message) {
+  const answer = await modal('That did not work', [h('p', {}, message)], [['Close', null], ['Try again', true, 'main']], 'google');
+  if (answer) googleStart(); else if (answer === null && !engine.ready) engine.disconnect();
+}
+
+async function googleSetup() {
+  const r = await formBox('Set up Google sign-in', { id: ['Client ID', ''], secret: ['Client secret', ''] }, 'Save');
+  if (r) engine.send('googleSetUp', { id: r.id, secret: r.secret });
+}
+async function googleForget() {
+  if (await confirmBox('Remove Google sign-in?', 'Everyone who signed in with Google is signed out. Your friends then use their invite links again, and you use your key from Skerry Manager. Bookmarks and logins stay.', 'Remove')) engine.send('googleForget');
+}
+
+function googleRows() {
+  const g = engine.google;
+  if (!g?.setUp) return [h('div', { className: 'row' }, h('div', {}, 'Not set up', h('small', {}, 'Needs a free client ID and secret from Google. The README explains how to get them.')), h('button', { className: 'btn main', onclick: googleSetup }, 'Set up'))];
+  return [
+    h('div', { className: 'row' }, h('div', {}, g.ready ? 'You are signed in' : 'Sign in with your own account', h('small', {}, g.ready ? g.email : 'This also checks that the setup works.')),
+      !g.ready && h('button', { className: 'btn main', onclick: googleStart }, 'Sign in with Google')),
+    g.ready && h('label', { className: 'row' }, h('div', {}, 'Friends must sign in with Google', h('small', {}, 'Off: an invite link is enough.')),
+      h('input', { type: 'checkbox', className: 'switch', checked: g.required, onchange: (e) => engine.send('googleRequire', { on: e.target.checked }) })),
+    h('div', { className: 'row' }, h('div', {}, 'Client ID and secret', h('small', {}, 'Saved on your engine')),
+      h('div', { className: 'btns' }, h('button', { className: 'btn', onclick: googleSetup }, 'Replace'), h('button', { className: 'btn danger', onclick: googleForget }, 'Remove'))),
+  ].filter(Boolean);
+}
+
 async function connectDialog() {
   const address = h('input', { className: 'field', value: settings.engineUrl || (sameOriginEngine ? location.origin : ''), placeholder: 'https://my-engine.example.com', inputMode: 'url', autocapitalize: 'off', spellcheck: false });
   const token = h('input', { className: 'field', type: 'password', autocomplete: 'off', placeholder: 'Printed when the engine starts' });
@@ -1625,8 +1690,9 @@ async function connectDialog() {
     h('p', { className: 'soft' }, 'The engine is real Chromium on a server you run, for example a free GitHub Codespace. The README explains how to start one.'),
     h('label', {}, 'Engine address', address), h('label', {}, 'Access token', token),
     h('label', { className: 'check' }, keep, 'Remember the token on this device'),
-  ], [['Cancel', null], ['Connect', true, 'main']], 'connected');
+  ], [['Cancel', null], ...(sameOriginEngine === 'google' ? [['Sign in with Google', 'google']] : []), ['Connect', true, 'main']], 'connected');
   if (!ok) return;
+  if (ok === 'google') { return engine.connect(location.origin, '', true); }
   let url;
   try { url = new URL(/^https?:\/\//.test(address.value.trim()) ? address.value.trim() : `https://${address.value.trim()}`); } catch { return toast('That engine address is not valid.'); }
   if (url.protocol === 'http:' && location.protocol === 'https:' && !/^(localhost|127\.0\.0\.1)$/.test(url.hostname)) {
@@ -1723,7 +1789,7 @@ async function vpnSetup() {
 // ---------- friends (only the owner of the engine sees this) ----------
 
 const peopleRows = () => engine.people.map((p) => h('div', { className: 'row' },
-  h('div', {}, p.name, h('small', {}, p.online ? 'Using Skerry now' : 'Not connected')),
+  h('div', {}, p.name, h('small', {}, `${p.email ? `${p.email} · ` : ''}${p.online ? 'Using Skerry now' : 'Not connected'}`)),
   h('button', { className: 'btn danger', onclick: () => uninvite(p) }, 'Remove')));
 function drawPeople() { $('#people')?.replaceChildren(...peopleRows()); }
 
@@ -2035,7 +2101,10 @@ async function start() {
     connectTo(location.origin, token, linkToken ? true : !!store.get('token', ''));
   } else if (settings.engineUrl && token) engine.connect(settings.engineUrl, token);
   if (web && !sameOriginEngine) {
-    try { sameOriginEngine = (await (await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(5000) })).json()).app === 'skerry-engine'; } catch { /* an ordinary web host */ }
+    try {
+      const health = await (await fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(5000) })).json();
+      sameOriginEngine = health.app === 'skerry-engine' && (health.google ? 'google' : true);
+    } catch { /* an ordinary web host */ }
     if (sameOriginEngine && here && !engine.token()) connectDialog();
   }
 }

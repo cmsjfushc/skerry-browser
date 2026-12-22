@@ -25,6 +25,13 @@ export class People {
     return guest ? { id: guest.id, name: guest.name, owner: false } : null;
   }
 
+  has(id) { return !!this.get(id); }
+  get(id) {
+    if (id === OWNER.id) return OWNER;
+    const guest = this.guests.find((g) => g.id === id);
+    return guest ? { id: guest.id, name: guest.name, owner: false } : null;
+  }
+
   add(name) {
     name = String(name).replace(/[\0-\x1f]/g, '').trim().slice(0, 40);
     if (!name) throw new Error('Enter a name.');

@@ -253,3 +253,5 @@ dialog p { white-space: pre-wrap; overflow-wrap: anywhere; } dialog .btns { just
   .row { flex-wrap: wrap; } .list .row { flex-wrap: nowrap; } .movies { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 12px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition: none !important; } .s-wave { animation: none !important; } .spinner { animation-duration: 1.5s !important; } }
+
+.field.code { font: 700 26px/1.3 ui-monospace, Consolas, monospace; letter-spacing: .12em; text-align: center; }
