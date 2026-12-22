@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Skerry-Manager.exe for Windows. Needs Go 1.22 or newer.
+# Builds Skerry-Manager.exe for Windows. Needs Go 1.25 or newer.
 set -e
 cd "$(dirname "$0")"
 rm -rf bundle && mkdir -p bundle/backend

@@ -49,6 +49,8 @@ type config struct {
 	Token string `json:"token"`
 	// LocalToken belongs to the Skerry on this computer.
 	LocalToken string `json:"localToken"`
+	// ClaudeKey is the person's own Anthropic API key, if they use Claude in the manager.
+	ClaudeKey string `json:"claudeKey,omitempty"`
 }
 
 type manager struct {
@@ -60,6 +62,8 @@ type manager struct {
 	job  string // what is happening now, such as "Starting"
 	last string // the last problem, in words
 	log  bytes.Buffer
+
+	claude *assistant
 }
 
 func main() {
@@ -87,6 +91,7 @@ func run(dir string, noWindow bool) error {
 		return err
 	}
 	m := &manager{dir: dir, key: secret()}
+	m.claude = &assistant{m: m}
 	if data, err := os.ReadFile(m.path("manager.json")); err == nil {
 		_ = json.Unmarshal(data, &m.conf)
 	}
@@ -163,10 +168,16 @@ func (m *manager) routes(host string, finished chan struct{}, stay bool) http.Ha
 		closeIfUnused(4 * time.Second)
 	}))
 	mux.HandleFunc("GET /state", m.guarded(func(w http.ResponseWriter, r *http.Request) { reply(w, m.state(r.Context()), nil) }))
-	mux.HandleFunc("GET /log", m.guarded(func(w http.ResponseWriter, r *http.Request) { reply(w, map[string]string{"text": m.readLog(r.Context())}, nil) }))
+	mux.HandleFunc("GET /chat", m.guarded(func(w http.ResponseWriter, r *http.Request) { reply(w, m.claude.state(), nil) }))
+	mux.HandleFunc("GET /log", m.guarded(func(w http.ResponseWriter, r *http.Request) {
+		reply(w, map[string]string{"text": m.readLog(r.Context())}, nil)
+	}))
 	mux.HandleFunc("POST /do/{action}", m.guarded(func(w http.ResponseWriter, r *http.Request) {
-		var in struct{ URL, Token, Name, Person, Mode string }
-		if err := json.NewDecoder(io.LimitReader(r.Body, 10_000)).Decode(&in); err != nil {
+		var in struct {
+			URL, Token, Name, Person, Mode, Text, ID string
+			Yes                                      bool
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 50_000)).Decode(&in); err != nil {
 			reply(w, nil, errors.New("Bad request"))
 			return
 		}
@@ -182,12 +193,20 @@ func (m *manager) routes(host string, finished chan struct{}, stay bool) http.Ha
 			err = m.save(func(c *config) { c.Mode = in.Mode })
 		case "remote":
 			err = m.useRemote(r.Context(), in.URL, in.Token)
-		case "start":
-			err = m.start(false)
-		case "stop":
-			err = m.background("Stopping", func(ctx context.Context) error { return m.compose(ctx, "--profile", "share", "stop") })
-		case "restart":
-			err = m.background("Restarting", func(ctx context.Context) error { return m.compose(ctx, "restart", "skerry") })
+		case "start", "stop", "restart":
+			err = m.act(r.PathValue("action"))
+		case "claude-key":
+			err = m.claude.useKey(r.Context(), in.Token)
+		case "ask":
+			err = m.claude.ask(in.Text)
+		case "decide":
+			err = m.claude.decide(in.ID, in.Yes)
+		case "hush":
+			m.claude.stop()
+		case "new-chat":
+			err = m.claude.clear()
+		case "keys-page":
+			err = openLink("https://platform.claude.com/settings/keys")
 		case "share":
 			err = m.start(true)
 		case "unshare":
@@ -498,6 +517,18 @@ func (m *manager) background(name string, work func(context.Context) error) erro
 	return nil
 }
 
+func (m *manager) act(name string) error {
+	switch name {
+	case "start":
+		return m.start(false)
+	case "stop":
+		return m.background("Stopping", func(ctx context.Context) error { return m.compose(ctx, "--profile", "share", "stop") })
+	case "restart":
+		return m.background("Restarting", func(ctx context.Context) error { return m.compose(ctx, "restart", "skerry") })
+	}
+	return errors.New("Unknown action")
+}
+
 func (m *manager) setJob(name string) { m.mu.Lock(); m.job = name; m.mu.Unlock() }
 
 func (m *manager) start(share bool) error {
@@ -567,6 +598,8 @@ func (m *manager) unpack() (string, error) {
 	return hex.EncodeToString(hash.Sum(nil)), os.WriteFile(m.path("app", ".env"), []byte(env), 0o600)
 }
 
+var linkToken = regexp.MustCompile(`token=[A-Za-z0-9_-]+`)
+
 var tunnel = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`)
 
 func (m *manager) publicAddress(ctx context.Context) string {
@@ -584,9 +617,14 @@ func (m *manager) readLog(ctx context.Context) string {
 	if m.settings().Mode == "local" && dockerState(ctx) == "ready" {
 		text += "\n--- Skerry ---\n" + m.composeOutput(ctx, "logs", "--no-log-prefix", "--tail", "60", "skerry")
 	}
-	if token := m.settings().LocalToken; token != "" {
-		text = strings.ReplaceAll(text, token, "(token hidden)")
+	c := m.settings()
+	for _, token := range []string{c.LocalToken, c.Token, c.ClaudeKey} {
+		if token != "" {
+			text = strings.ReplaceAll(text, token, "(token hidden)")
+		}
 	}
+	text = linkToken.ReplaceAllString(text, "token=(token hidden)")
+	text = tunnel.ReplaceAllString(text, "(public address hidden)")
 	if len(text) > 30_000 {
 		text = text[len(text)-30_000:]
 	}
