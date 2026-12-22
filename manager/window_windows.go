@@ -18,14 +18,14 @@ func quiet(c *exec.Cmd) *exec.Cmd {
 }
 
 // openWindow shows the manager in its own window using Edge, which is part of Windows.
-func openWindow(url string) error {
+func openWindow(url, plain string) error {
 	for _, base := range []string{os.Getenv("ProgramFiles(x86)"), os.Getenv("ProgramFiles")} {
 		edge := filepath.Join(base, "Microsoft", "Edge", "Application", "msedge.exe")
 		if _, err := os.Stat(edge); base != "" && err == nil {
 			return exec.Command(edge, "--app="+url, "--window-size=560,860").Start()
 		}
 	}
-	return openLink(url)
+	return openLink(plain)
 }
 
 func openLink(url string) error {

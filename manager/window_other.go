@@ -9,7 +9,7 @@ import (
 
 func quiet(c *exec.Cmd) *exec.Cmd { return c }
 
-func openWindow(url string) error { return openLink(url) }
+func openWindow(_, plain string) error { return openLink(plain) }
 
 func openLink(url string) error {
 	if runtime.GOOS == "darwin" {

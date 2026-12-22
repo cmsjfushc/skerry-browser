@@ -57,8 +57,10 @@ type manager struct {
 
 	mu   sync.Mutex
 	conf config
-	job  string // what is happening now, such as "Starting"
-	last string // the last problem, in words
+	job  string            // what is happening now, such as "Starting"
+	last string            // the last problem, in words
+	home string            // the address of this window
+	jump map[string]string // see shortcut
 	log  bytes.Buffer
 }
 
@@ -97,13 +99,14 @@ func run(dir string, noWindow bool) error {
 	if err != nil {
 		return err
 	}
-	address := fmt.Sprintf("http://%s/#%s", listener.Addr(), m.key)
+	m.home = "http://" + listener.Addr().String()
+	address := m.home + "/#" + m.key
 	finished := make(chan struct{})
 	server := &http.Server{Handler: m.routes(listener.Addr().String(), finished, noWindow)}
 	go func() { <-finished; server.Close() }()
 	if noWindow {
 		fmt.Println(address)
-	} else if err := openWindow(address); err != nil {
+	} else if err := openWindow(address, m.shortcut(address)); err != nil {
 		return err
 	}
 	if err := server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
@@ -118,6 +121,29 @@ func secret() string {
 		panic(err)
 	}
 	return hex.EncodeToString(b)
+}
+
+// shortcut gives an address without a "#" that leads to the given one. Windows can lose the
+// part after the "#" when it opens a link, and that is where the token is. It works once, for
+// a minute.
+func (m *manager) shortcut(to string) string {
+	code := secret()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.jump == nil {
+		m.jump = map[string]string{}
+	}
+	m.jump[code] = to
+	time.AfterFunc(time.Minute, func() { m.follow(code) })
+	return m.home + "/open/" + code
+}
+
+func (m *manager) follow(code string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	to := m.jump[code]
+	delete(m.jump, code)
+	return to
 }
 
 func (m *manager) path(parts ...string) string {
@@ -153,6 +179,16 @@ func (m *manager) routes(host string, finished chan struct{}, stay bool) http.Ha
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; img-src data:; frame-ancestors 'none'; base-uri 'none'")
 		w.Write(page)
+	})
+	mux.HandleFunc("GET /open/{code}", func(w http.ResponseWriter, r *http.Request) {
+		to := m.follow(r.PathValue("code"))
+		if to == "" {
+			http.Error(w, "This link was already used. Press Open Skerry again.", http.StatusGone)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Location", to)
+		w.WriteHeader(http.StatusSeeOther)
 	})
 	// The page keeps this request open. When the window closes, the program ends.
 	// Skerry itself keeps running.
@@ -204,7 +240,10 @@ func (m *manager) routes(host string, finished chan struct{}, stay bool) http.Ha
 			err = openLink("https://github.com/codespaces")
 		case "open":
 			base, token := m.target(c)
-			err = openLink(base + "/#token=" + url.QueryEscape(token))
+			err = openLink(m.shortcut(base + "/#token=" + url.QueryEscape(token)))
+		case "token":
+			_, token := m.target(c)
+			out = map[string]string{"token": token}
 		case "invite":
 			var made struct{ Name, Token string }
 			if err = m.engine(r.Context(), "POST", "invite", map[string]string{"name": in.Name}, &made); err == nil {
