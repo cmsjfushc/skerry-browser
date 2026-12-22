@@ -454,25 +454,19 @@ test('the engine keeps no list of visited sites on its computer', async () => {
   } finally { await engine.stop(); stop(); rmSync(folder, { recursive: true, force: true }); }
 });
 
-test('the block list covers whole websites and only the owner can change it', async () => {
+test('the block list covers whole websites and cannot be switched off', async () => {
   const folder = mkdtempSync(path.join(os.tmpdir(), 'skerry-block-'));
   const list = new BlockList(folder, new Set(['adult.example', 'pics.shared.example']));
   const has = (...names) => names.map((n) => list.has(n));
   assert.deepEqual(has('adult.example', 'WWW.Adult.Example.', 'a.b.adult.example', 'pics.shared.example', 'any.xxx'), [true, true, true, true, true]);
   assert.deepEqual(has('shared.example', 'notadult.example', 'example', 'essex.example'), [false, false, false, false]);
-  list.change({ block: 'https://www.Games.example/play?x=1' });
-  list.change({ allow: 'ok.adult.example' });
-  assert.deepEqual(has('games.example', 'm.games.example', 'ok.adult.example', 'adult.example'), [true, true, false, true]);
-  assert.throws(() => list.change({ block: 'not a site' }), /look like a website/);
-  const again = new BlockList(folder, new Set());
-  assert.deepEqual([again.has('games.example'), again.describe().allowed], [true, ['ok.adult.example']]);
-  list.change({ remove: 'games.example' });
-  assert.equal(list.has('games.example'), false);
-  list.change({ on: false });
-  assert.equal(list.has('adult.example'), false);
+  // Changes come from a file only. Switches saved by an earlier version no longer count.
+  writeFileSync(path.join(folder, 'blocklist.json'), JSON.stringify({ on: false, safeSearch: false, sites: ['games.example'], allowed: ['ok.adult.example'] }));
+  const own = new BlockList(folder, new Set(['adult.example']));
+  assert.deepEqual(['m.games.example', 'ok.adult.example', 'adult.example'].map((n) => own.has(n)), [true, false, true]);
+  assert.equal(own.route('www.bing.com'), 'strict.bing.com');
 
   // The proxy refuses it for plain and encrypted connections, before looking anything up.
-  list.change({ on: true });
   const guard = await startGuard(null, list);
   const [host, port] = guard.address.split(':');
   const first = (text) => new Promise((resolve) => { const s = net.connect(port, host, () => s.write(text)); s.once('data', (d) => { resolve(String(d)); s.destroy(); }); });
@@ -480,15 +474,9 @@ test('the block list covers whole websites and only the owner can change it', as
   assert.match(await first('CONNECT adult.example:443 HTTP/1.1\r\nHost: adult.example\r\n\r\n'), /^HTTP\/1.1 502/);
   guard.stop();
 
-  const inbox = [];
-  forget(); send('invite', { name: 'Block friend' });
-  const guest = await connect((await until((m) => m.t === 'invited')).token, inbox);
-  guest.s.send(JSON.stringify({ t: 'blocklist', on: false }));
+  forget(); send('blocklist', { on: false });     // not even the owner can switch it off
   await new Promise((r) => setTimeout(r, 300));
-  assert.ok(!inbox.some((m) => m.t === 'blocklist'));
-  forget(); send('blocklist');
-  assert.equal((await until((m) => m.t === 'blocklist')).on, true);
-  guest.s.close();
+  assert.ok(!seen.some((m) => m.t === 'blocklist'));
   rmSync(folder, { recursive: true, force: true });
 });
 
@@ -518,12 +506,9 @@ test('search engines are reached through their SafeSearch servers', async () => 
   const [host, port] = guard.address.split(':');
   const visit = (name) => new Promise((resolve) => { const s = net.connect(port, host, () => s.write(`CONNECT ${name}:443 HTTP/1.1\r\nHost: ${name}\r\n\r\n`)); s.once('data', () => { s.destroy(); resolve(); }); });
   await visit('www.google.com');
-  list.change({ on: false });                    // the two switches are separate
   await visit('www.bing.com');
-  list.change({ safeSearch: false });
-  await visit('www.google.com');
+  await visit('www.wikipedia.org');
   guard.stop();
-  assert.deepEqual(went, ['forcesafesearch.google.com:443', 'strict.bing.com:443', 'www.google.com:443']);
-  assert.equal(new BlockList(folder, new Set()).safeSearch, false);
+  assert.deepEqual(went, ['forcesafesearch.google.com:443', 'strict.bing.com:443', 'www.wikipedia.org:443']);
   rmSync(folder, { recursive: true, force: true });
 });

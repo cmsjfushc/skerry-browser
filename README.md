@@ -192,10 +192,10 @@ Web games run on the engine, for example the free official [Minecraft Classic](h
 
 ## Blocked websites
 
-Adult websites are blocked for everybody who uses the engine, in private tabs too. The list of about 64,000 sites comes from [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT) and is downloaded during installation. Under **Settings > Blocked websites** the owner can block more sites, always allow one, or turn it off.
+Adult websites are always blocked for everybody who uses the engine, in private tabs too. There is no setting for it. The list of about 64,000 sites comes from [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT) and is downloaded during installation. Google, Bing and DuckDuckGo are reached through the servers they offer for forced SafeSearch.
 
-- **Force SafeSearch** (on at first) connects Google, Bing and DuckDuckGo to the servers they offer for this, so it cannot be turned off on their websites. Other search engines are not covered.
-- Websites are blocked as a whole, not single pictures or pages. Social media can still show adult content, and SafeSearch can miss things.
+- Websites are blocked as a whole, not single pictures or pages. Social media and other search engines can still show adult content, and SafeSearch can miss things.
+- To block more sites or allow one, put a file named `blocklist.json` in the engine's data folder and restart it: `{ "sites": ["example.com"], "allowed": ["example.org"] }`
 - New sites are missed until the version in `backend/get-blocklist.js` is updated.
 - It does not work without an engine. With `ALLOW_PRIVATE_NETWORK` or your own proxy, only addresses you type are checked and SafeSearch is not forced.
 

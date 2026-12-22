@@ -78,7 +78,6 @@ export async function startGuard(vpn = null, blockList = null) {
   };
   const drop = () => { for (const s of open) s.destroy(); };
   vpn?.on('switch', drop);
-  blockList?.on('change', drop);           // so it also counts for pages that are already open
   /** Refuses a connection that was started just before the VPN was switched. */
   const connectNow = async (host, port) => {
     const before = vpn?.enabled;
