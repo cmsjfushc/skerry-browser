@@ -28,12 +28,7 @@ button.main { background:var(--accent); color:var(--on); } button.danger { color
 input { font:inherit; color:inherit; width:100%; padding:10px 13px; border-radius:11px; border:1px solid var(--line); background:var(--hover); margin-top:4px; } label { display:block; margin-top:12px; font-weight:600; font-size:13px; }
 .choice { display:block; width:100%; text-align:left; padding:16px 18px; margin-top:10px; background:var(--hover); font-weight:400; } .choice b { display:block; font-size:16px; }
 pre { max-height:260px; overflow:auto; background:var(--hover); padding:12px; border-radius:11px; font:12px/1.5 Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere; margin:12px 0 0; }
-.chat { max-height:380px; overflow:auto; display:flex; flex-direction:column; gap:8px; } .chat:not(:empty) { margin-top:12px; }
-.chat p { padding:9px 13px; border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere; max-width:92%; background:var(--hover); align-self:flex-start; }
-.chat p.you { background:var(--accent); color:var(--on); align-self:flex-end; } .chat p.step { background:none; color:var(--soft); font-size:13px; padding:0 4px; } .chat p.problem { background:none; color:var(--bad); padding:0 4px; }
-.approve { border:2px solid var(--accent); border-radius:14px; padding:12px 14px; margin-top:12px; } .approve .btns { margin-top:10px; }
 ol { padding-left:20px; margin:10px 0; } li { margin:6px 0; }
-.askrow { display:flex; gap:8px; margin-top:12px; } .askrow input { margin:0; flex:1; min-width:0; }
 dialog { border:0; border-radius:20px; padding:22px; width:min(440px,calc(100vw - 30px)); background:var(--card); color:var(--ink); } dialog::backdrop { background:rgb(8 20 24 / .5); } dialog .btns { justify-content:flex-end; }
 </style>
 </head>
@@ -53,16 +48,6 @@ dialog { border:0; border-radius:20px; padding:22px; width:min(440px,calc(100vw 
     <section id="share-box"><div class="head"><h2>Friends outside your home</h2><button id="share"></button></div><p class="soft small" id="share-text"></p></section>
     <section><h2>Is everything working?</h2><div id="checks"></div><div class="btns"><button id="details">Show details</button><button id="change">Change where Skerry is</button></div><pre id="log" hidden></pre></section>
   </div>
-  <section id="claude" hidden>
-    <div class="head"><h2>Ask Claude</h2><button id="new-chat">New chat</button><button id="claude-off">Remove key</button></div>
-    <div id="claude-setup"><p class="soft small">Claude is an AI made by Anthropic. It can find out why Skerry is not working and help you fix it. It uses your own Anthropic API key, which you pay for by use.</p><div class="btns"><button class="main" id="claude-on">Set up Claude</button></div></div>
-    <div id="claude-chat"><p class="soft small" id="claude-hint">Claude can check Skerry and read its log. It asks you before it changes anything. It can make mistakes.</p>
-      <div class="chat" id="chat" role="log" tabindex="0" aria-label="Chat with Claude"></div>
-      <div class="approve" id="approve" role="alertdialog" aria-labelledby="approve-text" hidden><b id="approve-text"></b><div class="btns"><button class="main" id="yes">Allow</button><button id="no">Don’t allow</button></div></div>
-      <p class="soft small" id="thinking" role="status" hidden>Claude is working…</p>
-      <form class="askrow" id="ask"><input id="ask-text" aria-label="Your question" placeholder="Ask anything, such as “Why won’t it start?”" autocomplete="off" maxlength="8000"><button class="main" id="send">Send</button><button type="button" id="hush" hidden>Stop</button></form>
-      <div class="btns"><button id="diagnose">Find the problem for me</button></div></div>
-  </section>
   <p class="bad" id="gone" hidden>Skerry Manager has closed. Open it again to continue. Skerry itself is not affected.</p>
 </main>
 <dialog id="dialog"></dialog>
@@ -156,39 +141,6 @@ $('change').onclick = async () => { if (await box('Change where Skerry is?', [te
 async function showLog() { if (!$('log').hidden) { const t = (await call('/log')).text || 'Nothing to show yet.'; if ($('log').textContent !== t) { $('log').textContent = t; $('log').scrollTop = 1e9; } } }
 $('details').onclick = () => { $('log').hidden = !$('log').hidden; $('details').textContent = $('log').hidden ? 'Show details' : 'Hide details'; showLog(); };
 
-let chatTimer, shown = '';
-async function chat() {
-  clearTimeout(chatTimer);
-  let busy = false;
-  try {
-    const c = await call('/chat'); busy = c.busy;
-    $('claude').hidden = false; $('claude-setup').hidden = c.ready; $('claude-chat').hidden = $('claude-off').hidden = !c.ready;
-    $('new-chat').hidden = !c.ready || !c.items.length; $('claude-hint').hidden = c.items.length > 0;
-    $('new-chat').disabled = $('claude-off').disabled = $('diagnose').disabled = busy;
-    $('send').hidden = busy; $('hush').hidden = !busy; $('thinking').hidden = !busy || !!c.pending;
-    const text = JSON.stringify(c.items);
-    if (text !== shown) { shown = text; $('chat').replaceChildren(...c.items.map((i) => el('p', { className: i.who, textContent: i.text }))); $('chat').scrollTop = 1e9; }
-    if (c.pending?.id !== $('approve').dataset.id) {
-      $('approve').dataset.id = c.pending?.id ?? ''; $('approve').hidden = !c.pending; $('approve-text').textContent = c.pending?.text ?? '';
-      if (c.pending) $('approve').scrollIntoView({ block: 'nearest' });
-    }
-  } catch { $('claude').hidden = true; }
-  clearTimeout(chatTimer); chatTimer = setTimeout(chat, busy ? 700 : 3000);
-}
-async function claude(name, body) { const done = await act(name, body); chat(); return done; }
-$('ask').onsubmit = async (e) => { e.preventDefault(); const t = $('ask-text').value; if (t.trim() && $('hush').hidden && await claude('ask', { text: t })) $('ask-text').value = ''; };
-$('diagnose').onclick = () => claude('ask', { text: 'Is everything working? If not, find out why and help me fix it.' });
-$('hush').onclick = () => claude('hush'); $('new-chat').onclick = () => claude('new-chat');
-$('yes').onclick = () => claude('decide', { id: $('approve').dataset.id, yes: true });
-$('no').onclick = () => claude('decide', { id: $('approve').dataset.id, yes: false });
-$('claude-on').onclick = async () => {
-  const [label, key] = field('Anthropic API key', { type: 'password', autocomplete: 'off', placeholder: 'sk-ant-…' });
-  const get = el('button', { type: 'button', textContent: 'Get a key', onclick: () => act('keys-page') });
-  if (await box('Set up Claude', [text('Make a key on Anthropic’s website and paste it here. This is paid for by use and is separate from a Claude subscription. Set a spending limit there too.'), el('div', { className: 'btns' }, get), label,
-    text('When you ask something, your messages, Skerry’s status and its log are sent to Anthropic. Your friends’ names, access tokens and web addresses of your Skerry are left out. The key is saved on this computer, not encrypted.', 'soft small')], [['Cancel'], ['Save', true]]) && key.value.trim()) claude('claude-key', { token: key.value });
-};
-$('claude-off').onclick = async () => { if (await box('Remove the key?', [text('Claude stops working here until you add a key again. To cancel the key completely, delete it on Anthropic’s website too.')], [['Cancel'], ['Remove', true]])) claude('claude-key', { token: '' }); };
-
 let timer;
 async function refresh() {
   clearTimeout(timer);
@@ -196,7 +148,7 @@ async function refresh() {
   clearTimeout(timer); timer = setTimeout(refresh, 3000);
 }
 fetch('/alive', { headers }).then((r) => r.text()).catch(() => {});
-refresh(); chat();
+refresh();
 </script>
 </body>
 </html>

@@ -49,8 +49,6 @@ type config struct {
 	Token string `json:"token"`
 	// LocalToken belongs to the Skerry on this computer.
 	LocalToken string `json:"localToken"`
-	// ClaudeKey is the person's own Anthropic API key, if they use Claude in the manager.
-	ClaudeKey string `json:"claudeKey,omitempty"`
 }
 
 type manager struct {
@@ -62,8 +60,6 @@ type manager struct {
 	job  string // what is happening now, such as "Starting"
 	last string // the last problem, in words
 	log  bytes.Buffer
-
-	claude *assistant
 }
 
 func main() {
@@ -91,9 +87,10 @@ func run(dir string, noWindow bool) error {
 		return err
 	}
 	m := &manager{dir: dir, key: secret()}
-	m.claude = &assistant{m: m}
 	if data, err := os.ReadFile(m.path("manager.json")); err == nil {
-		_ = json.Unmarshal(data, &m.conf)
+		if json.Unmarshal(data, &m.conf) == nil && bytes.Contains(data, []byte(`"claudeKey"`)) {
+			_ = m.save(func(*config) {}) // an earlier version could keep an API key here
+		}
 	}
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -168,14 +165,12 @@ func (m *manager) routes(host string, finished chan struct{}, stay bool) http.Ha
 		closeIfUnused(4 * time.Second)
 	}))
 	mux.HandleFunc("GET /state", m.guarded(func(w http.ResponseWriter, r *http.Request) { reply(w, m.state(r.Context()), nil) }))
-	mux.HandleFunc("GET /chat", m.guarded(func(w http.ResponseWriter, r *http.Request) { reply(w, m.claude.state(), nil) }))
 	mux.HandleFunc("GET /log", m.guarded(func(w http.ResponseWriter, r *http.Request) {
 		reply(w, map[string]string{"text": m.readLog(r.Context())}, nil)
 	}))
 	mux.HandleFunc("POST /do/{action}", m.guarded(func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			URL, Token, Name, Person, Mode, Text, ID string
-			Yes                                      bool
+			URL, Token, Name, Person, Mode string
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 50_000)).Decode(&in); err != nil {
 			reply(w, nil, errors.New("Bad request"))
@@ -197,18 +192,6 @@ func (m *manager) routes(host string, finished chan struct{}, stay bool) http.Ha
 			err = m.act(r.PathValue("action"))
 		case "new-token":
 			err = m.newToken()
-		case "claude-key":
-			err = m.claude.useKey(r.Context(), in.Token)
-		case "ask":
-			err = m.claude.ask(in.Text)
-		case "decide":
-			err = m.claude.decide(in.ID, in.Yes)
-		case "hush":
-			m.claude.stop()
-		case "new-chat":
-			err = m.claude.clear()
-		case "keys-page":
-			err = openLink("https://platform.claude.com/settings/keys")
 		case "share":
 			err = m.start(true)
 		case "unshare":
@@ -679,7 +662,7 @@ func (m *manager) readLog(ctx context.Context) string {
 		text += "\n--- Skerry ---\n" + m.composeOutput(ctx, "logs", "--no-log-prefix", "--tail", "60", "skerry")
 	}
 	c := m.settings()
-	for _, token := range []string{c.LocalToken, c.Token, c.ClaudeKey} {
+	for _, token := range []string{c.LocalToken, c.Token} {
 		if token != "" {
 			text = strings.ReplaceAll(text, token, "(token hidden)")
 		}
