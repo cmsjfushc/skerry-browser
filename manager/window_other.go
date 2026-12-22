@@ -18,4 +18,9 @@ func openLink(url string) error {
 	return exec.Command("xdg-open", url).Start()
 }
 
+func sunshineInstalled() bool {
+	_, err := exec.LookPath("sunshine")
+	return err == nil
+}
+
 func startDocker() bool { return false }

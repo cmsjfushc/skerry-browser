@@ -32,6 +32,7 @@ pre { max-height:260px; overflow:auto; background:var(--hover); padding:12px; bo
 .chat p { padding:9px 13px; border-radius:14px; white-space:pre-wrap; overflow-wrap:anywhere; max-width:92%; background:var(--hover); align-self:flex-start; }
 .chat p.you { background:var(--accent); color:var(--on); align-self:flex-end; } .chat p.step { background:none; color:var(--soft); font-size:13px; padding:0 4px; } .chat p.problem { background:none; color:var(--bad); padding:0 4px; }
 .approve { border:2px solid var(--accent); border-radius:14px; padding:12px 14px; margin-top:12px; } .approve .btns { margin-top:10px; }
+ol { padding-left:20px; margin:10px 0; } li { margin:6px 0; }
 .askrow { display:flex; gap:8px; margin-top:12px; } .askrow input { margin:0; flex:1; min-width:0; }
 dialog { border:0; border-radius:20px; padding:22px; width:min(440px,calc(100vw - 30px)); background:var(--card); color:var(--ink); } dialog::backdrop { background:rgb(8 20 24 / .5); } dialog .btns { justify-content:flex-end; }
 </style>
@@ -52,6 +53,20 @@ dialog { border:0; border-radius:20px; padding:22px; width:min(440px,calc(100vw 
     <section id="share-box"><div class="head"><h2>Friends outside your home</h2><button id="share"></button></div><p class="soft small" id="share-text"></p></section>
     <section><h2>Is everything working?</h2><div id="checks"></div><div class="btns"><button id="details">Show details</button><button id="change">Change where Skerry is</button></div><pre id="log" hidden></pre></section>
   </div>
+  <section id="games" hidden>
+    <div class="head"><h2>Play Minecraft on another device</h2></div>
+    <p class="soft small">Minecraft runs on this computer with its graphics card, and you play it on your Chromebook or phone. This uses two free programs: Sunshine here, and Moonlight on the other device.</p>
+    <div class="row"><span class="dot" id="sun-dot"></span><span>Sunshine</span><span class="soft small" id="sun-text"></span></div>
+    <ol class="small" id="sun-steps" hidden>
+      <li>Click <b>Open Sunshine</b>. Your browser warns about the page because it is on this computer. Choose Advanced, then Continue.</li>
+      <li>Make a username and a strong password. Keep them to yourself.</li>
+      <li>On the other device, install Moonlight and use the same home network. <span id="sun-address"></span></li>
+      <li>Choose this computer in Moonlight. It shows a PIN. Type that into the PIN page in Sunshine.</li>
+      <li>Choose Desktop in Moonlight, then open Minecraft.</li>
+    </ol>
+    <p class="small" id="sun-warn" hidden><b>Only connect your own devices.</b> Anyone who connects can control this whole computer.</p>
+    <div class="btns"><button class="main" id="get-sunshine">Get Sunshine</button><button class="main" id="open-sunshine">Open Sunshine</button><button id="get-moonlight">About Moonlight</button></div>
+  </section>
   <section id="claude" hidden>
     <div class="head"><h2>Ask Claude</h2><button id="new-chat">New chat</button><button id="claude-off">Remove key</button></div>
     <div id="claude-setup"><p class="soft small">Claude is an AI made by Anthropic. It can find out why Skerry is not working and help you fix it. It uses your own Anthropic API key, which you pay for by use.</p><div class="btns"><button class="main" id="claude-on">Set up Claude</button></div></div>
@@ -100,7 +115,13 @@ function time(s) { const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 2
 function draw(s) {
   now = s;
   $('setup').hidden = !!s.mode; $('panel').hidden = !s.mode;
-  if (!s.mode) return;
+  if (!s.mode) { $('games').hidden = true; return; }
+  const sun = s.games.sunshine;
+  $('games').hidden = false;
+  $('sun-dot').className = `dot ${sun === 'running' ? 'ok' : sun === 'stopped' ? 'no' : ''}`;
+  $('sun-text').textContent = { missing: 'Not installed', stopped: 'Not running. Open it from the Start menu', running: 'Running' }[sun];
+  $('get-sunshine').hidden = sun !== 'missing'; $('open-sunshine').hidden = $('sun-steps').hidden = $('sun-warn').hidden = sun !== 'running';
+  $('sun-address').textContent = s.games.address ? `If this computer does not show up, add it by its address: ${s.games.address}` : '';
   const local = s.mode === 'local', up = s.status === 'up', busy = !!s.job, e = s.engine;
   $('hero').className = `hero ${s.status}`;
   if ($('text').textContent !== s.text) $('text').textContent = s.text;
@@ -144,7 +165,7 @@ $('choose-remote').onclick = async () => {
   const [b, token] = field('Access token (your own, not a friend’s)', { type: 'password', autocomplete: 'off' });
   if (await box('Connect to your Skerry', [a, b, text('For a codespace, port 8080 must be Public.', 'soft small')], [['Cancel'], ['Connect', true]])) act('remote', { url: address.value, token: token.value });
 };
-for (const name of ['start', 'open', 'restart', 'docker', 'codespaces']) $(name).onclick = () => act(name);
+for (const name of ['start', 'open', 'restart', 'docker', 'codespaces', 'get-sunshine', 'open-sunshine', 'get-moonlight']) $(name).onclick = () => act(name);
 $('stop').onclick = async () => { const on = now.engine?.people.filter((p) => p.online).length; if (await box('Stop Skerry?', [text(on ? `${on} friend${on > 1 ? 's are' : ' is'} using it now and will be cut off.` : 'You can start it again any time.')], [['Cancel'], ['Stop', true]])) act('stop'); };
 $('share').onclick = async () => {
   if (now.sharing) return act('unshare');
@@ -190,7 +211,7 @@ $('claude-off').onclick = async () => { if (await box('Remove the key?', [text('
 let timer;
 async function refresh() {
   clearTimeout(timer);
-  try { draw(await call('/state')); await showLog(); $('gone').hidden = true; } catch { $('gone').hidden = false; $('panel').hidden = $('setup').hidden = true; }
+  try { draw(await call('/state')); await showLog(); $('gone').hidden = true; } catch { $('gone').hidden = false; $('games').hidden = $('panel').hidden = $('setup').hidden = true; }
   clearTimeout(timer); timer = setTimeout(refresh, 3000);
 }
 fetch('/alive', { headers }).then((r) => r.text()).catch(() => {});

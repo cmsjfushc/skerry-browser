@@ -205,6 +205,12 @@ func (m *manager) routes(host string, finished chan struct{}, stay bool) http.Ha
 			m.claude.stop()
 		case "new-chat":
 			err = m.claude.clear()
+		case "get-sunshine":
+			err = openLink(sunshineDownload)
+		case "open-sunshine":
+			err = openLink(sunshinePage)
+		case "get-moonlight":
+			err = openLink(moonlightPage)
 		case "keys-page":
 			err = openLink("https://platform.claude.com/settings/keys")
 		case "share":
@@ -288,6 +294,7 @@ type state struct {
 	Docker  string          `json:"docker"` // ready, stopped or missing
 	Public  string          `json:"public"`
 	Sharing bool            `json:"sharing"`
+	Games   games           `json:"games"`
 	Engine  json.RawMessage `json:"engine,omitempty"`
 }
 
@@ -296,7 +303,7 @@ func (m *manager) state(parent context.Context) state {
 	defer cancel()
 	c := m.settings()
 	m.mu.Lock()
-	s := state{Mode: c.Mode, Job: m.job, Problem: m.last, Status: "down", Text: "Skerry is off", Checks: []check{}}
+	s := state{Mode: c.Mode, Job: m.job, Problem: m.last, Status: "down", Text: "Skerry is off", Checks: []check{}, Games: gamesState()}
 	m.mu.Unlock()
 	if c.Mode == "" {
 		return s

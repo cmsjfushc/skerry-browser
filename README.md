@@ -153,6 +153,8 @@ You can also invite and remove friends. **Friends outside your home** gives a ho
 
 **Ask Claude** (optional) puts Anthropic's AI in the manager to find out why something is not working. It can check the status and read Skerry's log by itself, and asks before it starts, stops or restarts anything. It needs your own API key from [platform.claude.com](https://platform.claude.com/settings/keys), which is paid for by use and separate from a Claude subscription, so set a spending limit there. Your messages, the status and the log are sent to Anthropic. Friends' names, tokens and Skerry's address are left out. The key is saved unencrypted in `%LOCALAPPDATA%\Skerry\manager.json`.
 
+**Play Minecraft on another device** helps you play a game that runs on this computer from a Chromebook or phone. It uses two free programs, [Sunshine](https://github.com/LizardByte/Sunshine/releases/latest) here and [Moonlight](https://moonlight-stream.org) on the other device. The manager shows whether Sunshine is running and lists the steps. Only connect your own devices, because whoever connects controls the whole computer.
+
 Closing the manager does not stop Skerry. The manager never shows what anyone is browsing. Windows may warn about it because the file is not signed.
 
 To build it yourself, install [Go](https://go.dev) and run `bash manager/build.sh`.

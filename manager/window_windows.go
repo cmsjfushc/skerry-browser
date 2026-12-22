@@ -32,6 +32,11 @@ func openLink(url string) error {
 	return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
 }
 
+func sunshineInstalled() bool {
+	_, err := os.Stat(filepath.Join(os.Getenv("ProgramFiles"), "Sunshine", "sunshine.exe"))
+	return err == nil
+}
+
 // startDocker opens Docker Desktop if it is installed.
 func startDocker() bool {
 	exe := filepath.Join(os.Getenv("ProgramFiles"), "Docker", "Docker", "Docker Desktop.exe")
