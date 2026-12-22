@@ -1,0 +1,20 @@
+{
+  "name": "skerry-engine",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real Chromium (and optional Tor) engine for the Skerry browser frontend",
+  "type": "module",
+  "main": "server.js",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "link": "node server.js --link",
+    "test": "node --test test.js"
+  },
+  "dependencies": {
+    "puppeteer-core": "^26.3.0",
+    "ws": "^8.23.4"
+  }
+}

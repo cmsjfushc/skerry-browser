@@ -1,0 +1,22 @@
+# Start with:  docker compose up -d --build
+# Then see your private link with:  docker compose logs skerry
+services:
+  skerry:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"   # only this computer. See the README before opening it to others.
+    volumes:
+      - skerry-data:/data
+    shm_size: 1gb               # Chromium needs more shared memory than Docker's default
+    cap_add:
+      - SYS_ADMIN               # lets Chromium use its own security sandbox
+    environment:
+      ACCESS_TOKEN: ${ACCESS_TOKEN:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      TOR_SOCKS: ${TOR_SOCKS:-}
+
+volumes:
+  skerry-data:

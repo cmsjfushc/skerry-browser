@@ -1,0 +1,10 @@
+{
+  "name": "Skerry Browser",
+  "short_name": "Skerry",
+  "start_url": "../",
+  "scope": "../",
+  "display": "standalone",
+  "background_color": "#e7edec",
+  "theme_color": "#e7edec",
+  "icons": [{ "src": "logo.svg", "sizes": "any", "type": "image/svg+xml" }]
+}

@@ -1,0 +1,195 @@
+// Run with: npm test
+// Uses a small local website, so no internet connection is needed.
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, test } from 'node:test';
+import WebSocket from 'ws';
+import { checkUrl, createSkerry, readConfig } from './server.js';
+
+const PAGE = `<!doctype html><title>Home page</title><style>*{margin:0}a,input,select,button{position:absolute;left:0;width:200px;height:30px}</style>
+<a href="/two" style="top:0">two</a><a href="/two" target="_blank" style="top:40px">popup</a>
+<input id=i style="top:80px"><select id=s style="top:120px" onchange="document.title='picked '+value"><option>a<option>b</select>
+<button style="top:160px" onclick="document.title='said '+prompt('Name?')">ask</button>
+<button style="top:200px" onclick="const c=new AudioContext(),o=c.createOscillator();o.connect(c.destination);o.start()">beep</button>
+<a href="/file" style="top:240px">file</a><input type=file style="top:280px" onchange="document.title='file '+files[0].name">`;
+
+let site, base, app, ws, dir, proxy, torLike = false;
+const seen = [];
+const waiting = [];
+const send = (t, m = {}) => ws.send(JSON.stringify({ t, ...m }));
+function until(match, ms = 5000) {
+  const hit = seen.find(match);
+  if (hit) return Promise.resolve(hit);
+  return new Promise((resolve, reject) => {
+    const w = { match, resolve };
+    waiting.push(w);
+    setTimeout(() => reject(new Error(`timed out waiting for ${match}`)), ms).unref();
+  });
+}
+const forget = () => { seen.length = 0; };
+const click = (id, x, y) => { for (const kind of ['move', 'down', 'up']) send('mouse', { id, kind, x, y, button: 0, clicks: 1 }); };
+const connect = (token) => new Promise((resolve) => {
+  const s = new WebSocket(`ws://127.0.0.1:${app.port}/engine`);
+  s.on('open', () => { s.send(JSON.stringify({ t: 'hello', token })); });
+  s.on('message', (d, binary) => {
+    const m = binary ? { t: d[0] === 1 ? 'frame' : 'audio', epoch: d[1], data: d.subarray(2) } : JSON.parse(d);
+    if (m.t === 'welcome') resolve({ s, welcome: m });
+    if (m.t === 'frame') s.send('{"t":"shown"}');
+    seen.push(m);
+    for (const w of [...waiting]) if (w.match(m)) { waiting.splice(waiting.indexOf(w), 1); w.resolve(m); }
+  });
+  s.on('close', (code) => resolve({ code }));
+});
+
+before(async () => {
+  site = http.createServer((req, res) => {
+    if (req.url === '/file') { res.setHeader('Content-Disposition', 'attachment; filename="hello.txt"'); return res.end('hello'); }
+    if (req.url === '/torcheck') return res.end(JSON.stringify({ IsTor: torLike, IP: '192.0.2.1' }));
+    if (req.url === '/cookie') { const had = req.headers.cookie || 'none'; res.setHeader('Set-Cookie', 'a=1; Max-Age=999'); res.setHeader('Content-Type', 'text/html'); return res.end(`<title>cookie ${had}</title>`); }
+    res.setHeader('Content-Type', 'text/html');
+    res.end(req.url === '/two' ? '<title>Page two</title>two' : PAGE);
+  }).listen(0, '127.0.0.1');
+  await new Promise((r) => site.once('listening', r));
+  base = `http://127.0.0.1:${site.address().port}`;
+  // A tiny SOCKS5 proxy that stands in for Tor. It proves traffic goes through the proxy;
+  // it does NOT prove that real Tor works.
+  proxy = net.createServer((c) => {
+    c.on('error', () => {});
+    c.once('data', () => {
+      c.write(Buffer.from([5, 0]));
+      c.once('data', () => {
+        proxy.used = (proxy.used || 0) + 1;
+        const up = net.connect(site.address().port, '127.0.0.1', () => { c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])); c.pipe(up).pipe(c); });
+        up.on('error', () => c.destroy());
+      });
+    });
+  }).listen(0, '127.0.0.1');
+  await new Promise((r) => proxy.once('listening', r));
+  dir = mkdtempSync(path.join(os.tmpdir(), 'skerry-test-'));
+  app = await createSkerry(
+    { ...readConfig(), port: 0, host: '127.0.0.1', dataDir: dir, token: '', allowPrivateNetwork: true, torSocks: `127.0.0.1:${proxy.address().port}` },
+    { torCheckUrl: 'http://check.test/torcheck', log: () => {} },
+  );
+  ({ s: ws } = await connect(app.token));
+  send('view', { width: 800, height: 600, dpr: 1, zoom: 1, quality: 'medium' });
+}, { timeout: 30000 });
+
+after(async () => { await app?.close(); site?.close(); proxy?.close(); rmSync(dir, { recursive: true, force: true }); });
+
+test('unsafe addresses are refused', () => {
+  for (const bad of ['file:///etc/passwd', 'chrome://settings', 'javascript:1', 'http://localhost/', 'http://127.1/', 'http://169.254.169.254/', 'http://[::1]/', 'http://10.0.0.1/']) {
+    assert.throws(() => checkUrl(bad, 'regular'), bad);
+  }
+  assert.throws(() => checkUrl('http://abc.onion/', 'regular'), /Onion Mode/);
+  assert.equal(checkUrl('http://abc.onion/', 'onion'), 'http://abc.onion/');
+});
+
+test('a wrong token is rejected', async () => assert.equal((await connect('nope')).code, 4003));
+
+test('only frontend files are served', async () => {
+  const get = async (p) => (await fetch(`http://127.0.0.1:${app.port}${p}`)).status;
+  assert.equal(await get('/backend/server.js'), 404);
+  assert.equal(await get('/assets/..%2fbackend%2fpackage.json'), 404);
+  assert.equal(await get('/api/health'), 200);
+});
+
+test('pages load, links work, and back and forward work', async () => {
+  send('show', { id: 'a', epoch: 1 });
+  send('open', { id: 'a', mode: 'regular', url: base });
+  await until((m) => m.tab?.title === 'Home page' && !m.tab.loading);
+  const frame = await until((m) => m.t === 'frame');
+  assert.equal(frame.data[0], 0xff);
+  forget(); click('a', 20, 15);
+  await until((m) => m.tab?.title === 'Page two' && m.tab.canBack);
+  forget(); send('back', { id: 'a' });
+  await until((m) => m.tab?.title === 'Home page' && m.tab.canForward && !m.tab.canBack);
+});
+
+test('typing, copying, dropdowns, prompts and popups work', async () => {
+  click('a', 20, 95);
+  for (const key of 'Hi!') { send('key', { id: 'a', down: true, key }); send('key', { id: 'a', down: false, key }); }
+  send('key', { id: 'a', down: true, key: 'a', code: 'KeyA', vk: 65, mods: 2 });
+  await new Promise((r) => setTimeout(r, 300));
+  send('selection', { id: 'a', ask: 1 });
+  assert.equal((await until((m) => m.t === 'selection')).text, 'Hi!');
+
+  click('a', 20, 135);
+  const list = (await until((m) => m.q?.type === 'select')).q;
+  assert.deepEqual(list.options.map((o) => o.label), ['a', 'b']);
+  send('answer', { question: list.question, value: 1 });
+  await until((m) => m.tab?.title === 'picked b');
+
+  click('a', 20, 175);
+  const ask = (await until((m) => m.q?.type === 'dialog')).q;
+  assert.equal(ask.message, 'Name?');
+  send('answer', { question: ask.question, value: { accept: true, text: 'Sam' } });
+  await until((m) => m.tab?.title === 'said Sam');
+
+  click('a', 20, 55);
+  const popup = (await until((m) => m.t === 'opened')).tab;
+  assert.equal(popup.opener, 'a');
+  await until((m) => m.tab?.id === popup.id && m.tab.title === 'Page two');
+  send('close', { id: popup.id });
+});
+
+test('sound reaches the frontend', async () => {
+  click('a', 20, 215);
+  const audio = await until((m) => m.t === 'audio');
+  assert.ok(audio.data.some((b) => b !== 0));
+});
+
+test('downloads and uploads work', async () => {
+  click('a', 20, 255);
+  const { file } = await until((m) => m.file?.state === 'completed');
+  assert.equal(file.name, 'hello.txt');
+  send('ticket', { file: file.id });
+  const { path: link } = await until((m) => m.t === 'ticket');
+  const url = `http://127.0.0.1:${app.port}${link}`;
+  assert.equal(await (await fetch(url)).text(), 'hello');
+  assert.equal((await fetch(url)).status, 404, 'links work once');
+
+  click('a', 20, 295);
+  const { q } = await until((m) => m.q?.type === 'files');
+  send('uploadTicket', { question: q.question });
+  const up = await until((m) => m.t === 'uploadTicket');
+  const r = await fetch(`http://127.0.0.1:${app.port}${up.path}?of=1`, { method: 'PUT', body: 'x', headers: { 'X-File-Name': 'cat.txt' } });
+  assert.equal(r.status, 200);
+  await until((m) => m.tab?.title === 'file cat.txt');
+});
+
+test('private tabs do not share cookies with regular tabs', async () => {
+  const visit = async (id, mode) => { forget(); send('open', { id, mode, url: `${base}/cookie` }); return (await until((m) => m.tab?.id === id && m.tab.title.startsWith('cookie') && !m.tab.loading)).tab.title; };
+  assert.equal(await visit('a', 'regular'), 'cookie none');
+  assert.equal(await visit('a', 'regular'), 'cookie a=1');
+  assert.equal(await visit('p', 'private'), 'cookie none');
+  send('close', { id: 'p' });
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(await visit('p2', 'private'), 'cookie none');
+});
+
+test('Onion Mode fails closed, and only connects when the check says Tor', async () => {
+  send('open', { id: 'o', mode: 'onion', url: 'http://abc.onion/' });
+  await until((m) => m.t === 'error' && /not connected/.test(m.message));
+  send('onion', { on: true });
+  await until((m) => m.t === 'onion' && m.state === 'error' && /NOT a Tor/.test(m.message));
+  forget(); torLike = true;
+  send('onion', { on: true });
+  await until((m) => m.t === 'onion' && m.state === 'connected');
+  const before = proxy.used;
+  send('open', { id: 'o', mode: 'onion', url: 'http://abc.onion/' });
+  await until((m) => m.tab?.id === 'o' && m.tab.title === 'Home page');
+  assert.ok(proxy.used > before, 'the page went through the proxy');
+  forget(); send('onion', { on: false });
+  await until((m) => m.t === 'reset' && m.mode === 'onion');
+});
+
+test('clearing site data removes cookies', async () => {
+  forget(); send('wipe');
+  await until((m) => m.t === 'wiped');
+  forget(); send('open', { id: 'n', mode: 'regular', url: `${base}/cookie` });
+  assert.equal((await until((m) => m.tab?.id === 'n' && m.tab.title.startsWith('cookie'))).tab.title, 'cookie none');
+});

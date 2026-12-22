@@ -1,0 +1,12 @@
+{
+  "name": "Skerry engine",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:22-bookworm",
+  "runArgs": ["--cap-add=SYS_ADMIN", "--shm-size=1g"],
+  "onCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends chromium chromium-sandbox xvfb pulseaudio pulseaudio-utils tor fonts-liberation fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji && cd backend && npm ci --omit=dev",
+  "postStartCommand": "bash backend/start.sh",
+  "postAttachCommand": "node backend/server.js --link",
+  "forwardPorts": [8080],
+  "portsAttributes": {
+    "8080": { "label": "Skerry browser", "onAutoForward": "notify" }
+  }
+}

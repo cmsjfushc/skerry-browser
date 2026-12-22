@@ -1,0 +1,210 @@
+# Skerry Browser
+
+A modern web browser that runs in a web page. It has two parts:
+
+| Part | What it is | Where it runs |
+| --- | --- | --- |
+| **Frontend** | Tabs, address bar, bookmarks, history, settings, new-tab page. Plain HTML, CSS and JavaScript. | GitHub Pages, or any web host |
+| **Engine** | Real Chromium. It opens the websites and sends picture and sound to the frontend. It can also browse through Tor. | GitHub Codespaces, your computer, or a server |
+
+GitHub Pages only hosts files. It cannot run Chromium or Tor, which is why the engine is separate.
+
+| | Frontend only | With the engine |
+| --- | --- | --- |
+| Tabs, bookmarks, history, settings | Yes | Yes |
+| Websites | Only sites that allow embedding | Any normal website |
+| Google, YouTube, GitHub and similar | Open in a normal tab | Open inside Skerry |
+| Sound, downloads, uploads | Handled by your own browser | Yes |
+| Private tabs with separate cookies | Partly | Yes |
+| Onion Mode | No | Yes, if the host allows Tor |
+
+## Files
+
+```
+index.html              the page
+style.css               the design
+script.js               the browser interface
+assets/                 logo and app details
+README.md               this guide
+.nojekyll               tells GitHub Pages to publish the files as they are
+docker-compose.yml      starts the engine with Docker
+.devcontainer/          starts the engine in GitHub Codespaces
+backend/
+  server.js             web server, access token, messages
+  engine.js             controls Chromium: tabs, picture, sound, input, downloads
+  tor.js                starts Tor and reports its progress
+  page-script.js        makes dropdown lists work in a streamed page
+  test.js               automated tests
+  start.sh, Dockerfile, package.json, package-lock.json
+```
+
+The frontend has no dependencies. The engine uses two free npm packages: `puppeteer-core` (controls Chromium) and `ws` (WebSockets).
+
+---
+
+## 1. Upload to GitHub
+
+1. Unzip the project.
+2. On [github.com](https://github.com), choose **+**, then **New repository**. Name it, for example, `skerry-browser`. Choose **Public** (free GitHub Pages needs it) and press **Create repository**.
+3. Press **uploading an existing file**.
+4. Open the unzipped folder, select **everything inside it**, and drag it onto the page.
+   Names that start with a dot are hidden. Show them first: on Mac press `Cmd+Shift+.`, on Windows use **View > Show > Hidden items**.
+5. Press **Commit changes**.
+
+`index.html` must be at the top level of the repository, not inside another folder.
+
+Or with Git:
+
+```bash
+cd skerry-browser
+git init -b main
+git add .
+git commit -m "Add Skerry Browser"
+git remote add origin https://github.com/YOUR-NAME/skerry-browser.git
+git push -u origin main
+```
+
+## 2. Turn on GitHub Pages
+
+1. In the repository, open **Settings**, then **Pages**.
+2. Under **Source**, choose **Deploy from a branch**.
+3. Choose **main** and **/ (root)**, then **Save**.
+4. After a minute or two, open `https://YOUR-NAME.github.io/skerry-browser/`.
+
+## 3. Start the engine
+
+### Option A: GitHub Codespaces (easiest)
+
+1. In your repository press **Code**, then **Codespaces**, then **Create codespace on main**.
+2. Wait a few minutes for the first setup.
+3. The terminal prints a private link ending in `#token=…`. Open it. That is the whole browser, already connected.
+
+Lost the link? Run `node backend/server.js --link` in the terminal.
+
+Codespaces has a free monthly allowance and stops when idle. **Stop the codespace when you finish** so you do not use it up. GitHub intends Codespaces for developing and testing the project in the repository, so read [GitHub's terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#codespaces). For everyday browsing use option B or your own server.
+
+### Option B: your computer or server, with Docker
+
+Install [Docker](https://docs.docker.com/get-docker/), then in the project folder:
+
+```bash
+docker compose up -d --build
+docker compose logs skerry
+```
+
+Open the link shown in the log.
+
+### Option C: Linux without Docker
+
+You need Node.js 20 or newer. On Debian:
+
+```bash
+sudo apt install chromium chromium-sandbox xvfb pulseaudio pulseaudio-utils tor
+cd backend
+npm ci
+npm start
+```
+
+On Ubuntu the `chromium` package is a Snap, which may not work here. Install Google Chrome instead; Skerry finds it.
+
+## 4. Connect GitHub Pages to the engine
+
+You can always open the engine's own link and skip this step. To use your GitHub Pages address instead:
+
+1. **Give the engine an `https://` address.** Browsers block a secure page from using an insecure engine.
+   - **Codespaces:** open the **Ports** tab, right-click port 8080, choose **Port Visibility**, then **Public**. Copy the address. The access token now protects your engine, so never share it.
+   - **Your own server:** put a web server with a certificate in front. With [Caddy](https://caddyserver.com) the whole configuration is:
+     ```
+     browser.example.com {
+         reverse_proxy 127.0.0.1:8080
+     }
+     ```
+2. In Skerry open the **menu**, then **Connect an engine**. Enter the address and the token.
+3. Recommended: set `ALLOWED_ORIGINS=https://YOUR-NAME.github.io` on the engine, so that no other website can connect to it.
+
+### Engine settings
+
+Set these as environment variables, or in a `.env` file next to `docker-compose.yml` for the ones listed there.
+
+| Variable | Meaning | Default |
+| --- | --- | --- |
+| `ACCESS_TOKEN` | Your own token, 16 characters or more | Made for you, kept in `backend/data/token` |
+| `ALLOWED_ORIGINS` | Websites that may connect, separated by commas | Any, with the token |
+| `PORT`, `HOST` | Where the engine listens | `8080`, `0.0.0.0` |
+| `DATA_DIR` | Where cookies and downloads are kept | `backend/data` |
+| `TOR_SOCKS` | Use a Tor you already run, e.g. `127.0.0.1:9050` | Starts its own Tor |
+| `IDLE_MINUTES` | Closes Chromium after nobody is connected | `15` |
+| `CHROMIUM_PATH`, `CHROMIUM_ARGS` | Another Chromium, or extra flags (flags are ignored in Onion Mode) | |
+| `ALLOW_PRIVATE_NETWORK` | `1` allows typing addresses such as `localhost` | Off |
+| `CHROMIUM_NO_SANDBOX` | See “Sandbox” | Off |
+
+---
+
+## Onion Mode
+
+Press **Onion off** in the toolbar and turn on the switch. Skerry then:
+
+1. starts Tor on the engine and shows its real progress,
+2. starts a **second, separate Chromium** whose only route out is Tor, name lookups included,
+3. loads the Tor Project's own checker in that Chromium,
+4. says **Onion on** only if the checker confirms Tor.
+
+If any step fails, Onion Mode stays off and nothing opens. It never falls back to a normal connection. Turning it off, or choosing **New identity**, deletes everything from that session. WebRTC is removed because it can reveal real addresses.
+
+> **Not yet tested with real Tor.** Onion Mode has been tested with a stand-in proxy: the traffic goes through the proxy, and the failure cases stay closed. The network where it was built blocks Tor, so a real Tor connection and a real .onion site have **not** been tested. Do this yourself first:
+>
+> 1. Turn on Onion Mode and wait for **Onion on**.
+> 2. Open **Tor check** on the new-tab page. It must congratulate you.
+> 3. Open the **DuckDuckGo** onion shortcut.
+>
+> If Tor stops at a low percentage, the engine's host blocks it. Use another host.
+
+**Know the limits:**
+
+- This is not Tor Browser. Sites may recognise its unusual fingerprint. If your safety depends on anonymity, use [Tor Browser](https://www.torproject.org/download/).
+- Whoever controls the engine can see what you do. Only use your own.
+- Your connection *to* the engine is not through Tor. The engine's host sees your IP address. The sites you visit do not.
+- Signing in to an account tells that site who you are.
+
+## Privacy
+
+- No accounts, analytics, ads or trackers. Settings, bookmarks and history stay in your browser's storage.
+- The engine does not log or store visitors' IP addresses and never passes them to websites.
+- With an engine on another computer, sites see its address. On your own computer, they see yours, as usual.
+- With an engine connected, search suggestions send what you type in regular tabs to your search engine. Turn this off in Settings.
+- All your `YOUR-NAME.github.io` projects share one storage area. Do not publish code you do not trust under the same account.
+
+## What does not work, and why
+
+| Limit | Reason | Instead |
+| --- | --- | --- |
+| Many sites stay blank without the engine | They forbid embedding, for security | Connect the engine, or open the site outside |
+| Clearing cookies without the engine | A web page may not delete other sites' cookies | Use your own browser's settings |
+| Netflix, Spotify and other protected media | Chromium has no Widevine licence | Use a normal browser |
+| Some sites show CAPTCHAs or refuse sign-in | They distrust data-centre addresses | Run the engine at home |
+| Camera, microphone, location, extensions | The engine is a remote computer | Not supported |
+| `Ctrl+T` and `Ctrl+W` | Your real browser keeps them | `Alt+T` and `Alt+W` |
+| Several people at once | The engine serves one viewer | Run one engine each |
+| Pop-up date and colour pickers, sites with a password pop-up (HTTP login) | Chromium draws them outside the page | Type the date; HTTP login is not supported |
+
+## Shortcuts
+
+`Ctrl+L` address bar · `Alt+T` new tab · `Alt+W` close tab · `Alt+←/→` back and forward · `F5` reload · `Ctrl+D` bookmark · `Ctrl+H` history · `Ctrl+F` find · `Ctrl +/−/0` zoom · `Shift`+right-click sends the right-click to the website
+
+On a Mac, use `Cmd` instead of `Ctrl`.
+
+## Problems
+
+- **Video stutters:** lower **Picture quality** in Settings, make the window smaller, or use a machine with 4 cores.
+- **No sound:** click the page once, because browsers block sound until you do. Then check the speaker button.
+- **“Sandbox” error:** Chromium protects the engine from harmful pages with a sandbox, and some hosts do not allow it. A host that permits `SYS_ADMIN` (as in `docker-compose.yml`) fixes it. `CHROMIUM_NO_SANDBOX=1` also works but removes that protection, so only visit sites you trust.
+- **Codespaces log:** `cat backend/data/engine.log`
+
+## Tests
+
+```bash
+cd backend
+npm test
+```
+
+The tests use a small local website and cover links, typing, dropdowns, pop-ups, sound, downloads, uploads, private tabs, clearing data and Onion Mode's fail-closed behaviour. They need the packages from option C.
