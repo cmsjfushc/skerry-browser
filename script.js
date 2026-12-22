@@ -82,6 +82,7 @@ const DEFAULTS = {
     { title: 'GitHub', url: 'https://github.com/' },
     { title: 'Reddit', url: 'https://www.reddit.com/' },
     { title: 'Archive', url: 'https://archive.org/' },
+    { title: 'Onion Search', url: 'https://onionsearchengine.com/' },
   ],
   // Official addresses, from each project itself or github.com/alecmuffett/real-world-onion-sites.
   // Copy them exactly: a look-alike onion address is a different, usually fake, site.
@@ -102,8 +103,10 @@ const DEFAULTS = {
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const savedSettings = store.get('settings', {});
-// Earlier versions also saved the built-in list, which would hide shortcuts added since.
-if (same(savedSettings.onionShortcuts, DEFAULTS.onionShortcuts.filter((s) => s.title !== 'Onion Search'))) delete savedSettings.onionShortcuts;
+// Earlier versions also saved the built-in lists, which would hide shortcuts added since.
+for (const key of ['shortcuts', 'onionShortcuts']) {
+  if (same(savedSettings[key], DEFAULTS[key].filter((s) => s.title !== 'Onion Search'))) delete savedSettings[key];
+}
 const settings = { ...DEFAULTS, ...savedSettings };
 let bookmarks = store.get('bookmarks', []);
 let history = store.get('history', []);
