@@ -20,6 +20,7 @@ const PAGE = `<!doctype html><title>Home page</title><style>*{margin:0}a,input,s
 let site, base, app, ws, dir, proxy, torLike = false;
 const seen = [];
 const waiting = [];
+const proxySockets = new Set();
 const send = (t, m = {}) => ws.send(JSON.stringify({ t, ...m }));
 function until(match, ms = 5000) {
   const hit = seen.find(match);
@@ -49,7 +50,7 @@ before(async () => {
   site = http.createServer((req, res) => {
     if (req.url === '/file') { res.setHeader('Content-Disposition', 'attachment; filename="hello.txt"'); return res.end('hello'); }
     if (req.url === '/torcheck') return res.end(JSON.stringify({ IsTor: torLike, IP: '192.0.2.1' }));
-    if (req.url === '/cookie') { const had = req.headers.cookie || 'none'; res.setHeader('Set-Cookie', 'a=1; Max-Age=999'); res.setHeader('Content-Type', 'text/html'); return res.end(`<title>cookie ${had}</title>`); }
+    if (req.url.startsWith('/cookie')) { const had = req.headers.cookie || 'none'; res.setHeader('Set-Cookie', 'a=1; Max-Age=999'); res.setHeader('Content-Type', 'text/html'); return res.end(`<title>${req.url} ${had}</title>`); }
     res.setHeader('Content-Type', 'text/html');
     res.end(req.url === '/two' ? '<title>Page two</title>two' : PAGE);
   }).listen(0, '127.0.0.1');
@@ -58,12 +59,14 @@ before(async () => {
   // A tiny SOCKS5 proxy that stands in for Tor. It proves traffic goes through the proxy;
   // it does NOT prove that real Tor works.
   proxy = net.createServer((c) => {
+    proxySockets.add(c);
     c.on('error', () => {});
     c.once('data', () => {
       c.write(Buffer.from([5, 0]));
       c.once('data', () => {
         proxy.used = (proxy.used || 0) + 1;
         const up = net.connect(site.address().port, '127.0.0.1', () => { c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])); c.pipe(up).pipe(c); });
+        proxySockets.add(up);
         up.on('error', () => c.destroy());
       });
     });
@@ -78,7 +81,7 @@ before(async () => {
   send('view', { width: 800, height: 600, dpr: 1, zoom: 1, quality: 'medium' });
 }, { timeout: 30000 });
 
-after(async () => { await app?.close(); site?.close(); proxy?.close(); rmSync(dir, { recursive: true, force: true }); });
+after(async () => { await app?.close(); site?.close(); site?.closeAllConnections(); proxy?.close(); for (const s of proxySockets) s.destroy(); rmSync(dir, { recursive: true, force: true }); });
 
 test('unsafe addresses are refused', () => {
   for (const bad of ['file:///etc/passwd', 'chrome://settings', 'javascript:1', 'http://localhost/', 'http://127.1/', 'http://169.254.169.254/', 'http://[::1]/', 'http://10.0.0.1/']) {
@@ -162,7 +165,14 @@ test('downloads and uploads work', async () => {
 });
 
 test('private tabs do not share cookies with regular tabs', async () => {
-  const visit = async (id, mode) => { forget(); send('open', { id, mode, url: `${base}/cookie` }); return (await until((m) => m.tab?.id === id && m.tab.title.startsWith('cookie') && !m.tab.loading)).tab.title; };
+  let n = 0;
+  // A new address each time, so an old title can never be mistaken for the new one.
+  const visit = async (id, mode) => {
+    const page = `/cookie${++n}`;
+    send('open', { id, mode, url: base + page });
+    const { tab } = await until((m) => m.tab?.id === id && m.tab.title.startsWith(`${page} `));
+    return tab.title.replace(page, 'cookie');
+  };
   assert.equal(await visit('a', 'regular'), 'cookie none');
   assert.equal(await visit('a', 'regular'), 'cookie a=1');
   assert.equal(await visit('p', 'private'), 'cookie none');
@@ -191,5 +201,5 @@ test('clearing site data removes cookies', async () => {
   forget(); send('wipe');
   await until((m) => m.t === 'wiped');
   forget(); send('open', { id: 'n', mode: 'regular', url: `${base}/cookie` });
-  assert.equal((await until((m) => m.tab?.id === 'n' && m.tab.title.startsWith('cookie'))).tab.title, 'cookie none');
+  assert.equal((await until((m) => m.tab?.id === 'n' && m.tab.title.startsWith('/cookie'))).tab.title, '/cookie none');
 });

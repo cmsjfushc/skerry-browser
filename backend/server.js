@@ -444,15 +444,21 @@ export async function createSkerry(config, hooks = {}) {
     idleTimer.unref();
   }
 
-  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
+  try {
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
+  } catch (e) {
+    system.stop();
+    throw e.code === 'EADDRINUSE' ? new Error(`port ${config.port} is already in use. Skerry is probably already running.`) : e;
+  }
 
   return {
     token,
     port: server.address().port,
     async close() {
       clearTimeout(idleTimer);
-      client?.close();
+      for (const ws of sockets.clients) ws.terminate();
       server.close();
+      server.closeAllConnections();
       await Promise.all(Object.values(engines).map((e) => e?.stop()));
       await tor.stop();
       system.stop();
@@ -508,7 +514,7 @@ async function startDesktop(log) {
 
   return {
     display, audio,
-    stop() { children.forEach((c) => c.kill()); rmSync(runtime, { recursive: true, force: true }); },
+    stop() { children.forEach((c) => c.kill('SIGKILL')); rmSync(runtime, { recursive: true, force: true }); },
   };
 }
 

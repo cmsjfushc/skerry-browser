@@ -79,7 +79,7 @@ git push -u origin main
 2. Wait a few minutes for the first setup.
 3. The terminal prints a private link ending in `#token=…`. Open it. That is the whole browser, already connected.
 
-Lost the link? Run `node backend/server.js --link` in the terminal.
+Lost the link, or something is not working? Run `bash backend/start.sh` in the terminal. It installs anything missing, starts the engine if it is not running, and prints the link.
 
 Codespaces has a free monthly allowance and stops when idle. **Stop the codespace when you finish** so you do not use it up. GitHub intends Codespaces for developing and testing the project in the repository, so read [GitHub's terms](https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#codespaces). For everyday browsing use option B or your own server.
 

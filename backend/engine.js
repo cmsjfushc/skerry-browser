@@ -11,7 +11,9 @@ import path from 'node:path';
 import puppeteer from 'puppeteer-core';
 import { pageScript, noWebRTC } from './page-script.js';
 
-const run = promisify(execFile);
+const execute = promisify(execFile);
+// Never wait forever for a helper program.
+const run = (command, args) => execute(command, args, { timeout: 4000, killSignal: 'SIGKILL' });
 const newId = () => randomBytes(8).toString('hex');
 const QUALITY = { low: 40, medium: 65, high: 85 };
 const TOR_CHECK = 'https://check.torproject.org/api/ip';
@@ -562,7 +564,7 @@ export class Engine extends EventEmitter {
   }
 
   stopAudio() {
-    this.recorder?.kill();
+    this.recorder?.kill('SIGKILL');
     this.recorder = null;
   }
 }
