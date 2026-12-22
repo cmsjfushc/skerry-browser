@@ -16,6 +16,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { startGuard } from './guard.js';
+import { Movies } from './movies.js';
 import { OWNER, People } from './people.js';
 import { createSession } from './session.js';
 import { Vpn } from './vpn.js';
@@ -75,6 +76,7 @@ export async function createSkerry(config, hooks = {}) {
   const ownProxy = config.extraArgs.some((a) => a.startsWith('--proxy-server'));
   const vpn = config.allowPrivateNetwork || ownProxy ? null : new Vpn({ dataDir: config.dataDir, log, ...hooks.vpn });
   const guard = vpn && await startGuard(vpn);
+  const movies = new Movies(config.dataDir);
   const tickets = new Map();       // one-time links for downloads and uploads
   const sessions = new Map();      // person id -> that person's own browser
   vpn?.on('change', () => { for (const session of sessions.values()) session.send(vpn.describe()); });
@@ -120,13 +122,20 @@ export async function createSkerry(config, hooks = {}) {
       }
       return [];
     },
+    movies: () => movies.describe(),
+    movieAdd({ ref, name, size }) {
+      try { const { id } = movies.add({ name, size }); return [movies.describe(), { t: 'movieAdded', ref, id }]; } catch (e) { return { t: 'movieAdded', ref, error: e.message }; }
+    },
+    movieRename({ id, name }) { movies.rename(id, name); return movies.describe(); },
+    movieRemove({ id }) { movies.remove(id); return movies.describe(); },
     renewToken() {
       if (config.token) throw new Error('This token is set by Skerry Manager or the ACCESS_TOKEN setting. Change it there.');
       const next = randomBytes(24).toString('base64url');
       saveToken(config, next);           // first, so a failed write leaves the old token working
       token = next;
       people.renewOwner(token);
-      return { t: 'renewed', token };
+      movies.newKey();
+      return [{ t: 'renewed', token }, movies.describe()];
     },
     invite: ({ name }) => { const { token: secret, name: clean } = people.add(name); return [{ t: 'invited', name: clean, token: secret }, listPeople()]; },
     async uninvite({ person }) {
@@ -171,6 +180,8 @@ export async function createSkerry(config, hooks = {}) {
         });
         return await pipeline(createReadStream(file.path), res);
       }
+
+      if (pathname.startsWith('/movies/')) return await movies.serve(pathname, req, res, json);
 
       const upload = pathname.match(/^\/upload\/([\w-]+)$/);
       if (upload) {

@@ -10,6 +10,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import WebSocket from 'ws';
 import { startDesktop } from './session.js';
+import { Movies } from './movies.js';
 import { Engine, findAdBlocker } from './engine.js';
 import { isPrivateAddress, startGuard } from './guard.js';
 import { createSession } from './session.js';
@@ -392,4 +393,41 @@ test('the ad blocker works in regular and private tabs and can be turned off', {
     await engine.setAdBlock(false);
     assert.equal(await adRan(engine, 'private'), true);
   } finally { await engine.stop(); stop(); rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('movies arrive in parts, play in pieces and stay private to the owner', async () => {
+  const at = `http://127.0.0.1:${app.port}`;
+  const ask = async (t, m) => { forget(); send(t, m); return until((x) => x.t === (t === 'movieAdd' ? 'movieAdded' : 'movies')); };
+  assert.match((await ask('movieAdd', { ref: 'a', name: 'virus.exe', size: 5 })).error, /not a movie/);
+  assert.match((await ask('movieAdd', { ref: 'a', name: 'big.mp4', size: 1e15 })).error, /space/);
+  const { id } = await ask('movieAdd', { ref: 'a', name: 'My.Holiday.mp4', size: 10 });
+  const { path: folder, list } = await ask('movies');
+  assert.deepEqual([list.length, list[0].name, list[0].have], [1, 'My Holiday', 0]);
+  const url = `${at}${folder}${id}`;
+  const put = (n, body) => fetch(`${url}?at=${n}`, { method: 'PUT', body });
+  assert.equal((await put(0, '01234')).status, 200);
+  const late = await put(0, '01234');            // the same part twice does no harm
+  assert.deepEqual([late.status, await late.json()], [409, { have: 5 }]);
+  assert.equal((await ask('movieAdd', { ref: 'b', name: 'My.Holiday.mp4', size: 10 })).id, id, 'carries on');
+  assert.equal((await put(5, '567890')).status, 413);
+  assert.equal((await put(5, '56789')).status, 200);
+  const piece = async (range) => { const r = await fetch(url, { headers: { range } }); return [r.status, r.headers.get('content-range'), await r.text()]; };
+  assert.deepEqual(await piece('bytes=2-4'), [206, 'bytes 2-4/10', '234']);
+  assert.deepEqual(await piece('bytes=7-'), [206, 'bytes 7-9/10', '789']);
+  assert.deepEqual(await piece('bytes=-2'), [206, 'bytes 8-9/10', '89']);
+  assert.equal((await piece('bytes=50-'))[0], 416);
+  assert.equal((await fetch(`${url}.jpg`, { method: 'PUT', body: '<script>' })).status, 400);
+  for (const bad of [`/movies/wrong/${id}`, `${folder}movies.json`, `${folder}../token`, `${folder}ffff`]) assert.equal((await fetch(at + bad)).status, 404, bad);
+  assert.equal(new Movies(dir).list.length, 1, 'still there after a restart');
+  const inbox = [];
+  forget(); send('invite', { name: 'Movie friend' });
+  const { token } = await until((m) => m.t === 'invited');
+  const guest = await connect(token, inbox);
+  guest.s.send(JSON.stringify({ t: 'movies' }));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!inbox.some((m) => m.t === 'movies'));
+  guest.s.close();
+  assert.equal((await ask('movieRemove', { id })).list.length, 0);
+  assert.equal((await fetch(url)).status, 404);
+  assert.ok(!existsSync(path.join(dir, 'movies', id)));
 });

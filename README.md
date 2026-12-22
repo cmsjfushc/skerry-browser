@@ -38,6 +38,7 @@ backend/
   guard.js              keeps browsing away from private network addresses
   vpn.js, get-vpn.js    the optional VPN
   get-adblock.js        downloads the ad blocker
+  movies.js             keeps and plays your own movie files
   away.js               auto-clear when you are away
   page-script.js        makes dropdown lists work in a streamed page
   test.js               automated tests
@@ -187,6 +188,16 @@ Web games run on the engine, for example the free official [Minecraft Classic](h
 - **On a phone:** buttons appear. Drag to look, tap to click, hold to dig. Turn the phone sideways. **Leave** gives control back.
 
 3D is drawn by the engine's processor, not a graphics card, so expect a low frame rate in bigger games. If it is slow, choose **Settings > Picture quality > Low** and make the window smaller.
+
+## My movies
+
+Open **My movies** from the menu or the new tab page and choose **Add movies**. The files are copied to your engine (`movies` in its data folder), so you can watch them from any of your devices, and Skerry remembers where you stopped. Only the owner can see or add them. Clearing cookies or auto-clear does not delete them.
+
+- MP4 with H.264 video works almost everywhere. MOV, WebM and MKV depend on the browser you watch in. Skerry does not convert files.
+- If adding is interrupted, choose the same file again and it carries on.
+- A codespace has little space and stops after a while without activity, so your own computer suits movies better.
+
+Only add movies you are allowed to copy.
 
 ## Ad blocker
 

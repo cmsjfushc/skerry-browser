@@ -50,6 +50,7 @@ function toast(message) {
   setTimeout(() => el.remove(), 4200);
 }
 
+const fileSize = (n) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1000)} KB`);
 const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
 
 function badge(url, image, name) {
@@ -73,6 +74,7 @@ const DEFAULTS = {
   theme: 'system', search: 'google', suggestions: true, saveHistory: true, restoreTabs: true, bookmarksBar: true, adBlock: true,
   scene: 'coast', clock: true, name: '', quality: 'medium', sharp: false, volume: 100, muted: false, engineUrl: '', autoClear: '0', autoClearUnsent: false,
   shortcuts: [
+    { title: 'My movies', url: 'skerry://movies' },
     { title: 'YouTube', url: 'https://www.youtube.com/' },
     { title: 'Wikipedia', url: 'https://en.wikipedia.org/' },
     { title: 'GitHub', url: 'https://github.com/' },
@@ -199,6 +201,7 @@ function receive(m) {
       engine.vpn = m.vpn || null;
       engine.adBlock = m.adBlock;
       sendAdBlock();
+      if (engine.owner) engine.send('movies');
       if (m.cleared) clearLocal();
       syncAutoClear(m.autoClear);
       engine.send('people');
@@ -236,6 +239,8 @@ function receive(m) {
     case 'people': engine.people = m.list; drawPeople(); break;
     case 'cleared': clearLocal(); break;
     case 'vpn': vpnChanged(m); break;
+    case 'movies': movies.info = m; drawMovies(); break;
+    case 'movieAdded': movies.waiting.get(m.ref)?.(m); movies.waiting.delete(m.ref); break;
     case 'renewed': tokenRenewed(m.token); break;
     case 'invited': showInvite(m.name, m.token); break;
     case 'wiped': engine.files.clear(); if (currentTab()?.view === 'downloads') renderPage(); toast('Cookies, cache and site logins were deleted from the engine.'); break;
@@ -441,7 +446,7 @@ function saveTabs() {
 /** Turns what the user typed into an address or a search. */
 function understand(text, mode) {
   text = text.trim();
-  if (/^skerry:\/\/(home|settings|history|bookmarks|downloads)$/i.test(text)) return { page: text.slice(9).toLowerCase() };
+  if (/^skerry:\/\/(home|settings|history|bookmarks|downloads|movies)$/i.test(text)) return { page: text.slice(9).toLowerCase() };
   if (/^https?:\/\//i.test(text)) { try { return { url: new URL(text).href }; } catch { /* search for it */ } }
   const looksLikeAddress = !/\s/.test(text)
     && /^(localhost|\[[\da-f:]+\]|(\d{1,3}\.){3}\d{1,3}|([\p{L}\d_-]+\.)+[\p{L}][\p{L}\d-]+)\.?(:\d+)?([/?#].*)?$/iu.test(text);
@@ -582,7 +587,7 @@ function render() {
 }
 
 const tabTitle = (tab) => (tab.view === 'home' ? 'New tab' : tab.view === 'web' ? tab.title || hostOf(tab.url) || 'Loading' : tab.title);
-const PAGE_ICONS = { home: 'home', settings: 'settings', history: 'history', bookmarks: 'star', downloads: 'download' };
+const PAGE_ICONS = { home: 'home', settings: 'settings', history: 'history', bookmarks: 'star', downloads: 'download', movies: 'film' };
 
 function tabBadge(tab) {
   if (tab.view !== 'web') return h('span', { className: 'badge' }, icon(PAGE_ICONS[tab.view]));
@@ -852,9 +857,41 @@ const PAGES = {
       !bookmarks.length && h('p', { className: 'empty' }, 'Press the star in the address bar to save a page here.'));
   },
 
+  movies() {
+    const page = (...rest) => h('div', { className: 'sheet wide' }, h('div', { className: 'sheet-head' }, h('h1', {}, 'My movies'),
+      engine.ready && engine.owner && h('button', { className: 'btn main', onclick: chooseMovies }, icon('plus'), 'Add movies')), ...rest);
+    if (!engine.ready) {
+      return page(h('p', { className: 'soft' }, 'Movies are kept on your engine, so you can watch them from any of your devices. Connect it to see them.'),
+        h('button', { className: 'btn main', onclick: connectDialog }, 'Connect an engine'));
+    }
+    if (!engine.owner) return page(h('p', { className: 'soft' }, 'Only the owner of this engine can keep movies on it.'));
+    const { list = [], free = 0 } = movies.info || {};
+    const watched = store.get('watched', {});
+    const sheet = page(
+      h('p', { className: 'soft' }, `Add movie files you own and watch them on any of your devices. Your friends cannot see them. ${fileSize(free)} free on your engine.`),
+      !list.length && h('button', { className: 'drop', onclick: chooseMovies }, icon('film'), h('strong', {}, 'Add your first movie'), h('span', {}, 'MP4 works best. MOV, M4V, WebM and some MKV files work too.')),
+      h('div', { className: 'movies' }, list.map((m) => {
+        const upload = movies.uploads.get(m.id);
+        const ready = m.have >= m.size;
+        const at = watched[m.id];
+        const more = (e) => { e.preventDefault(); e.stopPropagation(); movieMenu(m, e.clientX, e.clientY); };
+        return h('div', { className: 'movie', oncontextmenu: more },
+          h('button', { className: 'poster', 'aria-label': ready ? `Play ${m.name}` : `${m.name}, not finished`, onclick: () => (ready ? playMovie(m) : upload ? null : toast('This movie is not finished. Choose Add movies and pick the same file to carry on.')) },
+            m.cover ? h('img', { src: `${movieUrl(m)}.jpg?${m.cover}`, alt: '', loading: 'lazy' }) : icon('film'),
+            ready && h('span', { className: 'play' }, icon('play')),
+            (!ready || at) && h('span', { className: 'bar' }, h('i', { id: ready ? '' : `bar-${m.id}`, style: `width:${ready ? at.at / at.of * 100 : m.have / m.size * 100}%` }))),
+          h('div', { className: 'movie-line' }, h('div', {}, h('strong', { title: m.name }, m.name),
+            h('small', { id: `note-${m.id}` }, ready ? fileSize(m.size) : upload ? 'Adding…' : 'Not finished')),
+          h('button', { className: 'icon', 'aria-label': `Options for ${m.name}`, onclick: more }, icon('menu'))));
+      })));
+    sheet.addEventListener('dragover', (e) => e.preventDefault());
+    sheet.addEventListener('drop', (e) => { e.preventDefault(); addMovies([...e.dataTransfer.files]); });
+    return sheet;
+  },
+
   downloads() {
     const files = [...engine.files.values()].reverse();
-    const size = (n) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1000)} KB`);
+    const size = fileSize;
     return h('div', { className: 'sheet' }, h('div', { className: 'sheet-head' }, h('h1', {}, 'Downloads')),
       h('p', { className: 'soft' }, engine.ready
         ? 'Files are downloaded to your engine first. Save the ones you want on this device.'
@@ -952,6 +989,7 @@ async function editShortcut(index) {
   const r = await formBox(index === undefined ? 'Add shortcut' : 'Edit shortcut', { title: ['Name', s.title], url: ['Address', s.url] }, 'Save');
   if (!r?.url.trim()) return;
   const target = understand(r.url, currentMode);
+  if (target.page) target.url = `skerry://${target.page}`;
   if (!target.url || target.search) return toast('That does not look like a web address.');
   const list = [...settings.shortcuts];
   list[index ?? list.length] = { title: r.title.trim() || hostOf(target.url), url: target.url };
@@ -1001,6 +1039,7 @@ async function clearHistory() {
   if (!history.length || !await confirmBox('Clear history?', 'This deletes the list of pages you visited in Skerry.', 'Clear history')) return;
   history = [];
   store.remove('history');
+  store.remove('watched');
   renderPage();
   toast('History cleared');
 }
@@ -1016,6 +1055,7 @@ function sendAdBlock() { engine.send('adBlock', { on: settings.adBlock }); }
 function clearLocal() {
   history = [];
   store.remove('history');
+  store.remove('watched');
   engine.files.clear();
   removeTabs(() => true);
   saveTabs();
@@ -1610,6 +1650,139 @@ function tabMenu(tab, x, y) {
   ], x, y);
 }
 
+// ===================================================================== my movies
+
+const movies = { info: null, uploads: new Map(), waiting: new Map(), queue: Promise.resolve() };
+const movieUrl = (m) => `${engine.url}${movies.info.path}${m.id}`;
+function drawMovies() { if (currentTab()?.view === 'movies') renderPage(); }
+
+function chooseMovies() {
+  const input = h('input', { type: 'file', multiple: true, accept: 'video/*,.mkv,.m4v' });
+  input.onchange = () => addMovies([...input.files]);
+  input.click();
+}
+
+/** Movies are added one after the other, so each one is finished as early as possible. */
+function addMovies(files) {
+  for (const file of files) movies.queue = movies.queue.then(() => addMovie(file)).catch((e) => toast(e.message));
+}
+
+async function addMovie(file) {
+  const ref = Math.random().toString(36).slice(2);
+  const answer = await new Promise((resolve) => {
+    movies.waiting.set(ref, resolve);
+    setTimeout(() => resolve({ error: 'The engine did not answer. Try again.' }), 15_000);
+    engine.send('movieAdd', { ref, name: file.name, size: file.size });
+  });
+  if (answer.error) throw new Error(`${file.name}: ${answer.error}`);
+  const { id } = answer;
+  const known = () => movies.info?.list.find((m) => m.id === id);
+  movies.uploads.set(id, file);
+  // Keeps a phone from going to sleep halfway.
+  const lock = await navigator.wakeLock?.request('screen').catch(() => null);
+  try {
+    if (!known()?.cover) firstPicture(file).then((picture) => picture && sendCover(id, picture)).catch(() => {});
+    await uploadMovie(id, file, known);
+    toast(`Added ${known()?.name || file.name}`);
+  } finally {
+    movies.uploads.delete(id);
+    lock?.release().catch(() => {});
+    engine.send('movies');
+  }
+}
+
+async function uploadMovie(id, file, known) {
+  const PART = 4 * 1024 * 1024;
+  let have = known()?.have || 0;
+  for (let failed = 0; have < file.size;) {
+    if (!known()) throw new Error('The movie was deleted, so adding it stopped.');
+    let r = null;
+    try {
+      r = await fetch(`${movieUrl({ id })}?at=${have}`, { method: 'PUT', body: file.slice(have, have + PART) });
+    } catch { /* the connection dropped: try again below */ }
+    const reply = r ? await r.json().catch(() => ({})) : {};
+    if (r?.status === 507) throw new Error(reply.error);
+    if (Number.isInteger(reply.have)) { have = reply.have; failed = r.ok ? 0 : failed + 1; } else failed += 1;
+    if (failed > 8) throw new Error('Adding the movie stopped because the connection was lost. Choose the same file again to carry on.');
+    if (failed) await new Promise((done) => setTimeout(done, failed * 1000));
+    const percent = have / file.size * 100;
+    const bar = document.getElementById(`bar-${id}`);
+    if (bar) { bar.style.width = `${percent}%`; document.getElementById(`note-${id}`).textContent = `Adding… ${Math.floor(percent)}%`; }
+    if (known()) known().have = have;
+  }
+}
+
+/** Takes a picture from the movie itself. Nothing is looked up online. */
+async function firstPicture(file) {
+  const video = h('video', { muted: true, playsInline: true, preload: 'auto', src: URL.createObjectURL(file) });
+  const event = (name) => new Promise((resolve, reject) => { video.addEventListener(name, resolve, { once: true }); video.addEventListener('error', reject, { once: true }); setTimeout(reject, 15_000); });
+  try {
+    await event('loadeddata');
+    const sought = event('seeked');
+    video.currentTime = Math.min(90, (video.duration || 0) * 0.15);
+    await sought;
+    return await toCover(video, video.videoWidth, video.videoHeight);
+  } finally { URL.revokeObjectURL(video.src); video.removeAttribute('src'); video.load(); }
+}
+function toCover(source, width, height) {
+  const scale = Math.min(1, 640 / Math.max(width, height));
+  const canvas = h('canvas', { width: Math.round(width * scale), height: Math.round(height * scale) });
+  canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.82));
+}
+async function sendCover(id, picture) {
+  await fetch(`${movieUrl({ id })}.jpg`, { method: 'PUT', body: picture });
+  engine.send('movies');
+}
+
+function movieMenu(m, x, y) {
+  const ready = m.have >= m.size;
+  menu([
+    ...(ready ? [['play', 'Play', () => playMovie(m)], ['reload', 'Play from the start', () => playMovie(m, true)], null] : []),
+    ['edit', 'Rename', async () => { const r = await formBox('Rename movie', { name: ['Name', m.name] }, 'Save'); if (r?.name.trim()) engine.send('movieRename', { id: m.id, name: r.name }); }],
+    ['star', 'Change picture', () => {
+      const input = h('input', { type: 'file', accept: 'image/*' });
+      input.onchange = async () => {
+        try { const image = await createImageBitmap(input.files[0]); await sendCover(m.id, await toCover(image, image.width, image.height)); } catch { toast('That picture could not be used.'); }
+      };
+      input.click();
+    }],
+    ['trash', 'Delete', async () => { if (await confirmBox(`Delete ${m.name}?`, 'This deletes the copy on your engine. Your original file stays where it is.', 'Delete')) engine.send('movieRemove', { id: m.id }); }],
+  ], x, y);
+}
+
+/** Plays in the browser you are using, not in the engine, so picture and sound are the original ones. */
+function playMovie(m, fromStart = false) {
+  const keep = currentTab()?.mode === 'regular' && settings.saveHistory;
+  const before = store.get('watched', {})[m.id];
+  const problem = h('p', { className: 'cinema-problem', hidden: true, role: 'alert' });
+  const video = h('video', { controls: true, autoplay: true, playsInline: true, src: movieUrl(m) });
+  const close = () => { note(); video.pause(); video.removeAttribute('src'); video.load(); box.remove(); removeEventListener('keydown', onKey, true); removeEventListener('pagehide', note); drawMovies(); };
+  const onKey = (e) => { if (e.key === 'Escape' && !document.fullscreenElement) { e.stopPropagation(); close(); } };
+  let noted = 0;
+  const note = () => {
+    if (!keep || !video.duration || !video.currentTime) return;
+    const watched = store.get('watched', {});
+    // Nearly at the end, or hardly started: begin again next time.
+    if (video.currentTime < 5 || video.currentTime > video.duration * 0.97) delete watched[m.id];
+    else watched[m.id] = { at: Math.floor(video.currentTime), of: Math.floor(video.duration) };
+    store.set('watched', watched);
+  };
+  video.addEventListener('loadedmetadata', () => { if (before && !fromStart) video.currentTime = before.at; }, { once: true });
+  video.addEventListener('timeupdate', () => { if (Date.now() - noted > 5000) { noted = Date.now(); note(); } });
+  video.addEventListener('error', () => {
+    problem.hidden = false;
+    problem.textContent = video.error?.code === 2 ? 'The connection to your engine was lost. Go back and play it again to carry on.'
+      : 'This movie could not be played. Either your engine is not running, or this browser does not know this kind of file. MP4 with H.264 video works almost everywhere.';
+  });
+  const box = h('div', { className: 'cinema', role: 'dialog', 'aria-label': m.name },
+    h('div', { className: 'cinema-bar' }, h('button', { className: 'icon', 'aria-label': 'Back to my movies', onclick: close }, icon('back')), h('strong', {}, m.name)), video, problem);
+  addEventListener('keydown', onKey, true);
+  addEventListener('pagehide', note);
+  document.body.append(box);
+  video.focus();
+}
+
 // ===================================================================== buttons and shortcuts
 
 // Menus opened from the bottom bar on phones sit above it.
@@ -1662,7 +1835,7 @@ const actions = {
       ['plus', 'New tab', () => newTab(), false, 'Alt+T'],
       ['mask', 'New private tab', () => newTab('private')],
       null,
-      ['star', 'Bookmarks', () => openPage('bookmarks')], ['history', 'History', () => openPage('history')], ['download', 'Downloads', () => openPage('downloads')],
+      ['star', 'Bookmarks', () => openPage('bookmarks')], ['history', 'History', () => openPage('history')], ['download', 'Downloads', () => openPage('downloads')], ['film', 'My movies', () => openPage('movies')],
       null,
       ...(zoom ? [zoom] : []), ...(volume ? [volume] : []),
       ...(remote ? [['search', 'Find in page', openFind, false, 'Ctrl+F']] : []),

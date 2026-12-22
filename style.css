@@ -198,6 +198,23 @@ select.field { width: auto; max-width: 210px; }
 .card-page { min-height: 100%; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 30px 22px; text-align: center; }
 .card-page > * { max-width: 500px; } .card-page > svg { width: 44px; height: 44px; stroke-width: 1.4; color: var(--accent); } .card-page .btns { justify-content: center; margin-top: 6px; }
 
+/* ---------- my movies ---------- */
+.sheet.wide { max-width: 1080px; } .sheet-head .btn svg { width: 17px; height: 17px; vertical-align: -3px; margin-right: 6px; }
+.movies { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 20px 16px; margin-top: 18px; }
+.poster { position: relative; padding: 0; display: grid; place-items: center; width: 100%; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: var(--field); color: var(--soft); }
+.poster img { width: 100%; height: 100%; object-fit: cover; } .poster > svg { width: 40px; height: 40px; stroke-width: 1.3; }
+.poster .play { position: absolute; display: grid; place-items: center; width: 46px; height: 46px; border-radius: 50%; background: rgb(8 20 24 / .62); color: #fff; transition: scale .15s; } .poster:is(:hover, :focus-visible) .play { scale: 1.12; }
+.poster .play svg { width: 22px; height: 22px; fill: currentColor; }
+.poster .bar { position: absolute; inset: auto 0 0; height: 5px; background: rgb(8 20 24 / .5); } .poster .bar i { display: block; height: 100%; background: var(--accent); }
+.movie { min-width: 0; } .movie-line { display: flex; align-items: center; gap: 4px; padding: 7px 0 0 3px; } .movie-line > div { flex: 1; min-width: 0; }
+.movie-line strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; } .movie-line small { color: var(--soft); }
+.drop { display: grid; justify-items: center; gap: 6px; width: 100%; margin-top: 18px; padding: 46px 20px; border: 2px dashed var(--line); border-radius: 18px; } .drop:hover { background: var(--hover); }
+.drop svg { width: 40px; height: 40px; stroke-width: 1.3; color: var(--accent); } .drop span { color: var(--soft); }
+.cinema { position: fixed; inset: 0; z-index: 55; display: flex; flex-direction: column; background: #000; color: #fff; }
+.cinema-bar { display: flex; align-items: center; gap: 8px; padding: max(6px, env(safe-area-inset-top)) 10px 6px; } .cinema-bar .icon { color: #fff; width: 44px; height: 44px; } .cinema-bar strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cinema video { flex: 1; min-height: 0; width: 100%; outline: 0; padding-bottom: env(safe-area-inset-bottom); }
+.cinema-problem { position: absolute; inset: auto 20px 20%; margin: 0 auto; max-width: 440px; padding: 14px 18px; border-radius: 14px; background: #2a3035; text-align: center; }
+
 /* ---------- pop-ups ---------- */
 #popover { position: fixed; z-index: 50; min-width: 230px; max-width: min(370px, calc(100vw - 16px)); max-height: calc(100dvh - 24px); overflow: auto; padding: 6px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); box-shadow: var(--shadow); animation: pop .13s ease-out; }
 @keyframes pop { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
@@ -233,6 +250,6 @@ dialog p { white-space: pre-wrap; overflow-wrap: anywhere; } dialog .btns { just
   .bottom { display: flex; justify-content: space-around; padding: 4px 8px max(4px, env(safe-area-inset-bottom)); background: var(--bar); border-top: 1px solid var(--line); }
   .bottom .icon { width: 48px; height: 44px; } .tab-count b { position: absolute; font-size: 11px; }
   #toasts { bottom: 74px; } .scene { width: 250%; left: -60%; } #popover { max-height: calc(100dvh - 80px); }
-  .row { flex-wrap: wrap; } .list .row { flex-wrap: nowrap; }
+  .row { flex-wrap: wrap; } .list .row { flex-wrap: nowrap; } .movies { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 16px 12px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition: none !important; } .s-wave { animation: none !important; } .spinner { animation-duration: 1.5s !important; } }
