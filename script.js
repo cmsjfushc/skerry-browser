@@ -301,12 +301,15 @@ const sound = {
   /** Browsers only allow sound after a click or key press, so this runs on the first one. */
   unlock() {
     if (!sound.context && window.AudioContext) {
+      // Without this, the silent switch on an iPhone also silences web pages.
+      try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* older iOS */ }
       sound.context = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
       sound.gain = sound.context.createGain();
       sound.gain.connect(sound.context.destination);
       sound.update();
     }
-    if (sound.context?.state === 'suspended') sound.context.resume();
+    // iPhones also have the state "interrupted", after a call or a locked screen.
+    if (sound.context && sound.context.state !== 'running') sound.context.resume().catch(() => {});
   },
   update() {
     if (sound.gain) sound.gain.gain.value = settings.muted ? 0 : settings.volume / 100;
@@ -332,8 +335,8 @@ const sound = {
     sound.next[channel] = start + clip.duration;
   },
 };
-addEventListener('pointerdown', sound.unlock, true);
-addEventListener('keydown', sound.unlock, true);
+// iPhones allow sound when a finger is lifted, other browsers already when it goes down.
+for (const name of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(name, sound.unlock, true);
 
 const viewport = {
   zoom: 1, lastSent: '',
