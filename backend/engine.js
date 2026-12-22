@@ -15,7 +15,7 @@ const execute = promisify(execFile);
 // Never wait forever for a helper program.
 const run = (command, args, env) => execute(command, args, { timeout: 4000, killSignal: 'SIGKILL', env: { ...process.env, ...env } });
 const newId = () => randomBytes(8).toString('hex');
-const QUALITY = { low: 40, medium: 65, high: 85 };
+const QUALITY = { low: 40, medium: 65, local: 80, high: 90 };   // local: medium, viewed on the engine's own computer
 
 /** Finds an installed Chromium or Chrome. */
 export function findChromium() {
@@ -84,8 +84,9 @@ export class Engine extends EventEmitter {
       '--password-store=basic',
     ];
     if (this.noSandbox) args.push('--no-sandbox', '--test-type');
-    // 3D pages and games. Drawn by the processor, so no graphics card is needed.
-    args.push('--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader');
+    // 3D pages and games are drawn by the processor, so no graphics card is needed. Everything
+    // else must not go through that: it makes video about four times less smooth.
+    args.push('--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--disable-gpu-compositing');
     if (this.guard) {
       args.push(`--proxy-server=http://${this.guard}`, '--proxy-bypass-list=<-loopback>', '--disable-quic',
         '--force-webrtc-ip-handling-policy=disable_non_proxied_udp');

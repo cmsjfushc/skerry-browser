@@ -129,7 +129,7 @@ export function createSession({ dataDir, config, hooks, guard, connect, vpn, blo
       view = {
         width: Math.round(num(m.width, 200, 3840, 1280)), height: Math.round(num(m.height, 150, 2160, 720)),
         dpr: num(m.dpr, 1, 2, 1), zoom: num(m.zoom, 0.5, 3, 1),
-        quality: ['low', 'medium', 'high'].includes(m.quality) ? m.quality : 'medium',
+        quality: ['low', 'medium', 'local', 'high'].includes(m.quality) ? m.quality : 'medium',
       };
       for (const e of Object.values(engines)) await e?.setView(view);
     },

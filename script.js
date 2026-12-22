@@ -72,7 +72,7 @@ const SEARCH = {
 };
 const DEFAULTS = {
   theme: 'system', search: 'duckduckgo', suggestions: true, saveHistory: true, restoreTabs: true, bookmarksBar: true, adBlock: true,
-  scene: 'coast', clock: true, name: '', quality: 'medium', sharp: false, volume: 100, muted: false, engineUrl: '', autoClear: '0', autoClearUnsent: false,
+  scene: 'coast', clock: true, name: '', quality: 'medium', volume: 100, muted: false, engineUrl: '', autoClear: '0', autoClearUnsent: false,
   shortcuts: [
     { title: 'My movies', url: 'skerry://movies' },
     { title: 'YouTube', url: 'https://www.youtube.com/' },
@@ -351,9 +351,12 @@ const viewport = {
   send() {
     const box = $('#screen').getBoundingClientRect();
     if (box.width < 50 || box.height < 50) return;
+    // On the engine's own computer nothing has to travel, so the picture can be better.
+    const local = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(settings.engineUrl || location.origin);
     const data = {
       width: Math.round(box.width), height: Math.round(box.height), zoom: viewport.zoom,
-      dpr: settings.sharp ? Math.min(2, devicePixelRatio) : 1, quality: settings.quality,
+      dpr: 1,
+      quality: local && settings.quality === 'medium' ? 'local' : settings.quality,
     };
     const key = JSON.stringify(data);
     if (key === viewport.lastSent || !engine.ready) return;
@@ -810,8 +813,7 @@ const PAGES = {
       group('Engine', 'The engine is real Chromium running on a computer you control. With it, every website opens inside Skerry with sound.',
         h('div', { className: 'row' }, h('div', {}, engineText(), h('small', { className: 'url' }, engine.state === 'none' ? 'Pages are embedded, so many sites will not open.' : engine.url || '')),
           engine.state === 'none' ? h('button', { className: 'btn main', onclick: connectDialog }, 'Connect') : h('button', { className: 'btn', onclick: () => engine.disconnect() }, 'Disconnect')),
-        choice('quality', 'Picture quality', 'Lower it if video stutters.', { low: 'Low (fastest)', medium: 'Medium', high: 'High' }, viewport.send),
-        toggle('sharp', 'Extra sharp text', 'Uses the full resolution of your screen. Needs a faster engine and connection.', viewport.send)),
+        choice('quality', 'Picture quality', 'Lower it if video stutters.', { low: 'Low (fastest)', medium: 'Medium', high: 'High' }, viewport.send)),
       engine.ready && engine.owner && group('Access token', 'Your token is the password for your engine. Get a new one if somebody may have seen it.',
         h('div', { className: 'row' }, h('div', {}, 'New token', h('small', {}, engine.canRenew ? 'The old one stops working straight away.' : 'This engine gets its token from Skerry Manager. Use New token there.')),
           h('button', { className: 'btn main', disabled: !engine.canRenew, onclick: renewToken }, 'Get new token'))),
