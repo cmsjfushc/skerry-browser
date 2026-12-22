@@ -70,7 +70,7 @@ const SEARCH = {
   bing: { name: 'Bing', url: 'https://www.bing.com/search?q=' },
 };
 const DEFAULTS = {
-  theme: 'system', search: 'google', suggestions: true, saveHistory: true, restoreTabs: true, bookmarksBar: true,
+  theme: 'system', search: 'google', suggestions: true, saveHistory: true, restoreTabs: true, bookmarksBar: true, adBlock: true,
   scene: 'coast', clock: true, name: '', quality: 'medium', sharp: false, volume: 100, muted: false, engineUrl: '', autoClear: '0', autoClearUnsent: false,
   shortcuts: [
     { title: 'YouTube', url: 'https://www.youtube.com/' },
@@ -197,6 +197,8 @@ function receive(m) {
       engine.owner = m.owner;
       engine.canRenew = m.canRenew;
       engine.vpn = m.vpn || null;
+      engine.adBlock = m.adBlock;
+      sendAdBlock();
       if (m.cleared) clearLocal();
       syncAutoClear(m.autoClear);
       engine.send('people');
@@ -799,6 +801,9 @@ const PAGES = {
         toggle('bookmarksBar', 'Show bookmarks bar'),
         h('div', { className: 'row' }, h('div', {}, 'New tab page', h('small', {}, 'Background, clock, your name and shortcuts')), h('button', { className: 'btn', onclick: customize }, 'Customize'))),
       group('Privacy', 'Skerry has no accounts, analytics or trackers. Your settings, bookmarks and history stay in this browser’s own storage.',
+        engine.ready && (engine.adBlock
+          ? toggle('adBlock', 'Block ads and trackers', 'Uses uBlock Origin Lite, in private tabs too. If a site does not work, turn this off and reload the page.', sendAdBlock)
+          : h('div', { className: 'row' }, h('div', {}, 'Block ads and trackers', h('small', {}, 'The ad blocker is not installed on this engine. Update the engine to get it.')))),
         toggle('saveHistory', 'Save browsing history', 'Private tabs are never saved.'),
         toggle('restoreTabs', 'Reopen my tabs next time', '', saveTabs),
         choice('autoClear', 'Clear everything when I am away', 'Deletes your history, open tabs, site logins and downloads after Skerry has been closed or in the background this long. Bookmarks stay.',
@@ -1002,6 +1007,8 @@ async function clearHistory() {
 async function clearCookies() {
   if (await confirmBox('Clear cookies and site data?', 'You will be signed out of every site in the engine, unsaved downloads are deleted, and open regular and private pages will close.', 'Clear cookies')) engine.send('wipe');
 }
+
+function sendAdBlock() { engine.send('adBlock', { on: settings.adBlock }); }
 
 // ---------- auto-clear: away means Skerry is closed or in the background ----------
 

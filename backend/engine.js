@@ -4,9 +4,10 @@
 import { spawn, execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, readdirSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import puppeteer from 'puppeteer-core';
 import { pageScript } from './page-script.js';
 
@@ -29,6 +30,15 @@ export function findChromium() {
   return found;
 }
 
+/** Where get-adblock.js put the ad blocker, or null when it is not installed. */
+export function findAdBlocker() {
+  const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), 'bin');
+  try {
+    const name = readdirSync(bin).filter((n) => n.startsWith('adblock-')).find((n) => existsSync(path.join(bin, n, 'manifest.json')));
+    return name ? path.join(bin, name) : null;
+  } catch { return null; }
+}
+
 export class Engine extends EventEmitter {
   /**
    * @param {object} o
@@ -39,6 +49,7 @@ export class Engine extends EventEmitter {
    * @param {object} o.env          where this person's sound server is
    * @param {string} [o.guard]      proxy that blocks private addresses (see guard.js)
    * @param {boolean} o.noSandbox
+   * @param {boolean} [o.adBlock]   whether to block ads
    * @param {string[]} [o.extraArgs] extra Chromium flags
    */
   constructor(o) {
@@ -84,6 +95,7 @@ export class Engine extends EventEmitter {
       executablePath: findChromium(),
       headless: false,
       pipe: true,                       // no debugging port for web pages to find
+      enableExtensions: true,           // for the ad blocker
       userDataDir: this.profile,
       defaultViewport: null,
       args,
@@ -109,6 +121,7 @@ export class Engine extends EventEmitter {
     await this.setupDownloads();
     this.ownTargets.add(this.keeper.target());
     this.browser.on('targetcreated', (target) => this.adoptPopup(target));
+    await this.setAdBlock(this.adBlock).catch((e) => this.emit('log', `The ad blocker did not start: ${e.message}`));
     // Pages can change their title at any time and Chromium has no dependable event for it.
     this.titleTimer = setInterval(() => {
       for (const tab of this.tabs.values()) if (!tab.loading) this.readTitle(tab);
@@ -130,6 +143,22 @@ export class Engine extends EventEmitter {
     }
     this.tabs.clear();
     if (this.sinkModule) await run('pactl', ['unload-module', this.sinkModule], this.env).catch(() => {});
+  }
+
+  /** Turns the ad blocker on or off, in private tabs too. Pages notice when they are next loaded. */
+  setAdBlock(on) {
+    this.adBlock = on;
+    this.adBlockJob = (this.adBlockJob || Promise.resolve()).catch(() => {}).then(async () => {
+      if (!this.browser?.connected || !!this.adBlockId === this.adBlock) return;
+      if (this.adBlock) {
+        const folder = findAdBlocker();
+        if (folder) this.adBlockId = (await this.root.send('Extensions.loadUnpacked', { path: folder, enableInIncognito: true })).id;
+      } else {
+        await this.root.send('Extensions.uninstall', { id: this.adBlockId });
+        this.adBlockId = null;
+      }
+    });
+    return this.adBlockJob;
   }
 
   /** Stops advertisers from using cookies to follow people from one website to another. */

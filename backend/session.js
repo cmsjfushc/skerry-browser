@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { Away } from './away.js';
-import { Engine } from './engine.js';
+import { Engine, findAdBlocker } from './engine.js';
 import { checkUrl } from './guard.js';
 import { fetchText } from './vpn.js';
 
@@ -34,6 +34,7 @@ export function createSession({ dataDir, config, hooks, guard, connect, vpn, new
   const away = new Away(dataDir, hooks.awayMinute);
   let awayTimer = null;
   let clearedWhileAway = false;
+  let adBlock = true;              // each frontend sends its own choice when it connects
 
   const send = (message) => { if (client?.readyState === 1) client.send(JSON.stringify(message)); };
   const engineFor = (id) => Object.values(engines).find((e) => e?.tabs.has(id));
@@ -72,7 +73,7 @@ export function createSession({ dataDir, config, hooks, guard, connect, vpn, new
   }
   const engineOptions = async (kind) => {
     const { display, audio, env } = await desktop();
-    return { kind, dataDir, display, audio, env, noSandbox: config.noSandbox, extraArgs: config.extraArgs, guard };
+    return { kind, dataDir, display, audio, env, noSandbox: config.noSandbox, extraArgs: config.extraArgs, guard, adBlock };
   };
 
   function regularEngine() {
@@ -112,6 +113,11 @@ export function createSession({ dataDir, config, hooks, guard, connect, vpn, new
       if (shown.id === id) await engine.activate(id, shown.epoch);
     },
     close: ({ id }) => engineFor(id)?.close(id),
+    async adBlock({ on }) {
+      adBlock = on !== false;
+      const engine = engines.regular || await starting.regular;
+      await engine?.setAdBlock(adBlock);
+    },
     async show({ id, epoch }) {
       shown = { id, epoch: num(epoch, 0, 1e9) };
       const target = engineFor(id);
@@ -272,7 +278,7 @@ export function createSession({ dataDir, config, hooks, guard, connect, vpn, new
       if (client !== ws) return;
       const tabs = Object.values(engines).flatMap((e) => (e ? [...e.tabs.values()].map((t) => e.describe(t)) : []));
       const files = Object.values(engines).flatMap((e) => (e ? [...e.files.values()] : []));
-      send({ t: 'welcome', tabs, files, vpn: vpn?.describe(), autoClear: away.minutes, cleared, ...extra });
+      send({ t: 'welcome', tabs, files, vpn: vpn?.describe(), autoClear: away.minutes, adBlock: !!findAdBlocker(), cleared, ...extra });
     },
 
     detach(ws) {
@@ -317,7 +323,7 @@ async function suggest(engine, text, connect) {
 }
 
 /** Starts the invisible screen and the virtual sound card that Chromium needs. */
-async function startDesktop(log) {
+export async function startDesktop(log) {
   const runtime = mkdtempSync(path.join(os.tmpdir(), 'skerry-'));
   const children = [];
 

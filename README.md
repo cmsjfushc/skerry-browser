@@ -37,6 +37,7 @@ backend/
   engine.js             controls Chromium: tabs, picture, sound, input, downloads
   guard.js              keeps browsing away from private network addresses
   vpn.js, get-vpn.js    the optional VPN
+  get-adblock.js        downloads the ad blocker
   away.js               auto-clear when you are away
   page-script.js        makes dropdown lists work in a streamed page
   test.js               automated tests
@@ -186,6 +187,10 @@ Web games run on the engine, for example the free official [Minecraft Classic](h
 - **On a phone:** buttons appear. Drag to look, tap to click, hold to dig. Turn the phone sideways. **Leave** gives control back.
 
 3D is drawn by the engine's processor, not a graphics card, so expect a low frame rate in bigger games. If it is slow, choose **Settings > Picture quality > Low** and make the window smaller.
+
+## Ad blocker
+
+The engine comes with [uBlock Origin Lite](https://github.com/uBlockOrigin/uBOL-home) (GPL-3.0), which is downloaded during installation. It is on by default, also in private tabs. Turn it off under **Settings > Privacy** if a site does not work. It does not run without an engine. Some ads can still get through, and its filter lists only change when the version in `backend/get-adblock.js` does.
 
 ## VPN
 

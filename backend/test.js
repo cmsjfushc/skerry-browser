@@ -9,6 +9,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import WebSocket from 'ws';
+import { startDesktop } from './session.js';
+import { Engine, findAdBlocker } from './engine.js';
 import { isPrivateAddress, startGuard } from './guard.js';
 import { createSession } from './session.js';
 import { fetchText, readWireGuard } from './vpn.js';
@@ -58,6 +60,8 @@ before(async () => {
     if (req.url === '/file') { res.setHeader('Content-Disposition', 'attachment; filename="hello.txt"'); return res.end('hello'); }
     if (req.url.startsWith('/tracker')) { trackerSaw.push(req.headers.cookie || 'none'); res.setHeader('Set-Cookie', 'track=1; Max-Age=999'); res.setHeader('Content-Type', 'text/html'); return res.end('t'); }
     if (req.url.startsWith('/embeds')) { const t = decodeURIComponent(req.url.split('?')[1]); res.setHeader('Content-Type', 'text/html'); return res.end(`<iframe id=f src="${t}"></iframe><script>let n=0;f.onload=()=>{if(++n===1)f.src="${t}?2";else document.title='embeds done'}</script>`); }
+    if (req.url === '/pagead/js/adsbygoogle.js') { res.setHeader('Content-Type', 'text/javascript'); return res.end('window.adRan = 1'); }
+    if (req.url === '/ads') { res.setHeader('Content-Type', 'text/html'); return res.end('<title>ads</title><script src="http://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js"></script>'); }
     if (req.url.startsWith('/cookie')) { const had = req.headers.cookie || 'none'; res.setHeader('Set-Cookie', 'a=1; Max-Age=999'); res.setHeader('Content-Type', 'text/html'); return res.end(`<title>${req.url} ${had}</title>`); }
     res.setHeader('Content-Type', 'text/html');
     res.end(req.url === '/two' ? '<title>Page two</title>two' : PAGE);
@@ -358,4 +362,34 @@ test('the manager API needs the owner’s token and shows who is on', async () =
   assert.equal((await call('invite', app.token, { name: ' ' })).status, 400);
   assert.deepEqual((await (await call('uninvite', app.token, { person: person.id })).json()).list, []);
   bo.s.terminate();
+});
+
+test('the ad blocker works in regular and private tabs and can be turned off', { skip: !findAdBlocker() && 'not installed' }, async () => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'skerry-ads-'));
+  const { display, stop } = await startDesktop(() => {});
+  const make = (adBlock) => new Engine({ kind: 'regular', dataDir: folder, display, audio: false, env: {}, noSandbox: process.env.CHROMIUM_NO_SANDBOX === '1', adBlock,
+    extraArgs: ['--host-resolver-rules=MAP * 127.0.0.1:' + site.address().port] });
+  const adRan = async (engine, mode) => {
+    const id = `ad-${mode}-${Math.random().toString(36).slice(2)}`;
+    const tab = await engine.open(id, mode, 'http://example.com/ads');
+    for (let i = 0; i < 50 && await tab.page.title().catch(() => '') !== 'ads'; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(await tab.page.title(), 'ads');
+    const ran = await tab.page.evaluate(() => !!window.adRan);
+    await engine.close(id);
+    return ran;
+  };
+  let engine = make(true);
+  try {
+    await engine.start();
+    assert.equal(await adRan(engine, 'regular'), false);
+    assert.equal(await adRan(engine, 'private'), false);
+    await engine.stop();
+    engine = make(false);              // the same profile, now with the blocker off
+    await engine.start();
+    assert.equal(await adRan(engine, 'regular'), true);
+    await engine.setAdBlock(true);
+    assert.equal(await adRan(engine, 'regular'), false);
+    await engine.setAdBlock(false);
+    assert.equal(await adRan(engine, 'private'), true);
+  } finally { await engine.stop(); stop(); rmSync(folder, { recursive: true, force: true }); }
 });
