@@ -110,7 +110,8 @@ test('pages load, links work, and back and forward work', async () => {
   forget(); click('a', 20, 15);
   await until((m) => m.tab?.title === 'Page two' && m.tab.canBack);
   forget(); send('back', { id: 'a' });
-  await until((m) => m.tab?.title === 'Home page' && m.tab.canForward && !m.tab.canBack);
+  await until((m) => m.tab?.title === 'Home page' && m.tab.canForward && !m.tab.canBack && !m.tab.loading);
+  await new Promise((r) => setTimeout(r, 300));   // the page is drawn, so the next test can click on it
 });
 
 test('typing, copying, dropdowns, prompts and popups work', async () => {

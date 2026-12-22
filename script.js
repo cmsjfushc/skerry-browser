@@ -71,7 +71,7 @@ const SEARCH = {
   bing: { name: 'Bing', url: 'https://www.bing.com/search?q=' },
 };
 const DEFAULTS = {
-  theme: 'system', search: 'google', suggestions: true, saveHistory: true, restoreTabs: true, bookmarksBar: true, adBlock: true,
+  theme: 'system', search: 'duckduckgo', suggestions: true, saveHistory: true, restoreTabs: true, bookmarksBar: true, adBlock: true,
   scene: 'coast', clock: true, name: '', quality: 'medium', sharp: false, volume: 100, muted: false, engineUrl: '', autoClear: '0', autoClearUnsent: false,
   shortcuts: [
     { title: 'My movies', url: 'skerry://movies' },
