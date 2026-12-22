@@ -51,9 +51,6 @@ type config struct {
 	LocalToken string `json:"localToken"`
 	// ClaudeKey is the person's own Anthropic API key, if they use Claude in the manager.
 	ClaudeKey string `json:"claudeKey,omitempty"`
-	// For playing in a browser on the home network, see play.go.
-	PlayAddress  string `json:"playAddress,omitempty"`
-	PlayPassword string `json:"playPassword,omitempty"`
 }
 
 type manager struct {
@@ -210,20 +207,6 @@ func (m *manager) routes(host string, finished chan struct{}, stay bool) http.Ha
 			m.claude.stop()
 		case "new-chat":
 			err = m.claude.clear()
-		case "get-sunshine":
-			err = openLink(sunshineDownload)
-		case "open-sunshine":
-			err = openLink(sunshinePage)
-		case "play":
-			err = m.startPlay()
-		case "unplay":
-			err = m.background("Turning it off", m.stopPlay)
-		case "play-password":
-			out = map[string]string{"name": playUser, "password": c.PlayPassword}
-		case "sunshine-pin":
-			err = openLink(sunshinePage + "/pin")
-		case "get-moonlight":
-			err = openLink(moonlightPage)
 		case "keys-page":
 			err = openLink("https://platform.claude.com/settings/keys")
 		case "share":
@@ -307,7 +290,6 @@ type state struct {
 	Docker  string          `json:"docker"` // ready, stopped or missing
 	Public  string          `json:"public"`
 	Sharing bool            `json:"sharing"`
-	Games   games           `json:"games"`
 	Engine  json.RawMessage `json:"engine,omitempty"`
 }
 
@@ -316,7 +298,7 @@ func (m *manager) state(parent context.Context) state {
 	defer cancel()
 	c := m.settings()
 	m.mu.Lock()
-	s := state{Mode: c.Mode, Job: m.job, Problem: m.last, Status: "down", Text: "Skerry is off", Checks: []check{}, Games: gamesState()}
+	s := state{Mode: c.Mode, Job: m.job, Problem: m.last, Status: "down", Text: "Skerry is off", Checks: []check{}}
 	m.mu.Unlock()
 	if c.Mode == "" {
 		return s
@@ -329,10 +311,10 @@ func (m *manager) state(parent context.Context) state {
 			"ready": "Running", "stopped": "Installed, but not running", "missing": "Not installed"}[s.Docker]})
 		containerUp = false
 		if s.Docker == "ready" {
-			running := " " + strings.Join(strings.Fields(m.composeOutput(ctx, "--profile", "share", "--profile", "play", "ps", "--services", "--status", "running")), " ") + " "
+			running := " " + strings.Join(strings.Fields(m.composeOutput(ctx, "--profile", "share", "ps", "--services", "--status", "running")), " ") + " "
 			containerUp = strings.Contains(running, " skerry ")
 			s.Sharing = strings.Contains(running, " share ")
-			s.Games.Play = m.playState(pick(strings.Contains(running, " play "), "play", ""))
+			m.removeOldStreaming(ctx)
 			if s.Sharing {
 				s.Public = m.publicAddress(ctx)
 			}
@@ -491,8 +473,27 @@ func findDocker(folders []string) bool {
 	return false
 }
 
-func dockerCommand(ctx context.Context, args ...string) *exec.Cmd {
-	return exec.CommandContext(ctx, "docker", args...)
+// removeOldStreaming takes away what an earlier version could set up: a page that showed this
+// computer's screen on the home network. Its folder is deleted last, so this repeats until it
+// worked, and does nothing on computers that never had it.
+func (m *manager) removeOldStreaming(ctx context.Context) {
+	folder := m.path("app", "play")
+	if _, err := os.Stat(folder); err != nil {
+		return
+	}
+	const container = "skerry-play-1"
+	run := func(args ...string) string {
+		out, err := quiet(exec.CommandContext(ctx, "docker", args...)).Output()
+		return pick(err == nil, strings.TrimSpace(string(out)), "?")
+	}
+	run("rm", "-f", container)
+	run("volume", "rm", "skerry_play-data")
+	run("network", "rm", "skerry_play")
+	if run("ps", "-aq", "--filter", "name="+container) == "" && m.save(func(*config) {}) == nil { // saving forgets its password
+		os.Remove(filepath.Join(folder, "cert.pem"))
+		os.Remove(filepath.Join(folder, "key.pem"))
+		os.Remove(folder)
+	}
 }
 
 func (m *manager) composeCommand(ctx context.Context, args ...string) *exec.Cmd {
@@ -518,9 +519,6 @@ func (m *manager) compose(ctx context.Context, args ...string) error {
 		m.mu.Unlock()
 		switch {
 		case strings.Contains(text, "port is already allocated") || strings.Contains(text, "address already in use") || strings.Contains(text, "ports are not available"):
-			if strings.Contains(text, ":"+playPort) || strings.Contains(text, ":400") {
-				return errors.New("Another program is using a port that playing in a browser needs. Restart this computer and try again.")
-			}
 			return errors.New("Another program is already using port 8080. Close it and try again.")
 		case strings.Contains(text, "no space left"):
 			return errors.New("The disk is full.")
@@ -657,11 +655,7 @@ func (m *manager) unpack() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	c := m.settings()
-	env := "ACCESS_TOKEN=" + c.LocalToken + "\n"
-	if c.PlayAddress != "" {
-		env += "PLAY_ADDRESS=" + c.PlayAddress + "\n"
-	}
+	env := "ACCESS_TOKEN=" + m.settings().LocalToken + "\n"
 	return hex.EncodeToString(hash.Sum(nil)), os.WriteFile(m.path("app", ".env"), []byte(env), 0o600)
 }
 
@@ -685,7 +679,7 @@ func (m *manager) readLog(ctx context.Context) string {
 		text += "\n--- Skerry ---\n" + m.composeOutput(ctx, "logs", "--no-log-prefix", "--tail", "60", "skerry")
 	}
 	c := m.settings()
-	for _, token := range []string{c.LocalToken, c.Token, c.ClaudeKey, c.PlayPassword} {
+	for _, token := range []string{c.LocalToken, c.Token, c.ClaudeKey} {
 		if token != "" {
 			text = strings.ReplaceAll(text, token, "(token hidden)")
 		}

@@ -157,13 +157,6 @@ You can also invite and remove friends. **Friends outside your home** gives a ho
 
 **Ask Claude** (optional) puts Anthropic's AI in the manager to find out why something is not working. It can check the status and read Skerry's log by itself, and asks before it starts, stops or restarts anything. It needs your own API key from [platform.claude.com](https://platform.claude.com/settings/keys), which is paid for by use and separate from a Claude subscription, so set a spending limit there. Your messages, the status and the log are sent to Anthropic. Friends' names, tokens and Skerry's address are left out. The key is saved unencrypted in `%LOCALAPPDATA%\Skerry\manager.json`.
 
-**Play Minecraft on another device** helps you play a game that runs on this computer from another device at home. It uses [Sunshine](https://github.com/LizardByte/Sunshine/releases/latest), a free program, on this computer. On the other device you have two choices:
-
-- **In a browser, with nothing to install.** Press **Turn on** next to **Play in a browser**. The manager starts [Moonlight Web](https://github.com/MrCreativ3001/moonlight-web-stream) (GPL-3.0, by volunteers) in Docker, and shows the address, a password and the steps. It only listens on this computer's home network address, port 8443 and UDP ports 40000 to 40010. The page is encrypted with a certificate made on this computer, so the browser warns about it the first time.
-- **With the [Moonlight](https://moonlight-stream.org) app.**
-
-Whoever connects controls the whole computer. Only connect your own devices, turn it off afterwards, and never forward these ports on your router.
-
 Closing the manager does not stop Skerry. The manager never shows what anyone is browsing. Windows may warn about it because the file is not signed.
 
 To build it yourself, install [Go](https://go.dev) and run `bash manager/build.sh`.
@@ -188,7 +181,7 @@ Set these as environment variables, or in a `.env` file next to `docker-compose.
 
 ## 3D pages and games
 
-Web games run on the engine, for example the free official [Minecraft Classic](https://classic.minecraft.net). When a game takes control of the mouse:
+Web games run on the engine. When a game takes control of the mouse:
 
 - **On a computer:** your mouse is captured. Press **Esc** to get it back.
 - **On a phone:** buttons appear. Drag to look, tap to click, hold to dig. Turn the phone sideways. **Leave** gives control back.

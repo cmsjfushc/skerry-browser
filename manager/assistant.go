@@ -29,11 +29,9 @@ Skerry is a self-hosted web browser: a real Chromium runs in an "engine" and str
 - "On this computer": the engine runs in Docker Desktop, in a compose project named skerry, on port 8080. The first start downloads and builds it, which takes several minutes. "Friends outside your home" gives it a temporary public address through Cloudflare; the address changes each time sharing starts, and friends then need new invite links.
 - "Somewhere else": it only watches an engine in a GitHub codespace or on a server. It cannot start or stop that one. A codespace has to be running (github.com/codespaces), port 8080 has to be Public in its Ports tab, and "bash backend/start.sh" in its terminal starts the engine.
 
-The app also helps them play games that run on this computer, such as Minecraft Java, from a Chromebook or phone. Sunshine (free, on this computer) streams the screen and Moonlight (free, on the other device) shows it. This is separate from Skerry: there is no Minecraft button inside Skerry yet. Sunshine's own page is https://localhost:47990; the browser warns about its certificate, which is expected for that address only. Pairing uses a PIN that Moonlight shows and that is typed into Sunshine. Both devices should be on the same home network; do not suggest opening router ports.
-
 Common causes on Windows: Docker Desktop is not installed or not open yet, it is still starting, virtualization or WSL 2 is off or out of date, port 8080 is in use by another program, the disk is full, or the computer went to sleep.
 
-Buttons in the app: Start, Stop, Restart, Open Skerry, Invite, Remove, New token (changes the access token and restarts Skerry), sharing Turn on/Turn off, Get Sunshine, Open Sunshine, Show details, Change where Skerry is.
+Buttons in the app: Start, Stop, Restart, Open Skerry, Invite, Remove, New token (changes the access token and restarts Skerry), sharing Turn on/Turn off, Show details, Change where Skerry is.
 
 How to work:
 - Look before you answer. Use check_status, and read_log when something is wrong, and base your answer on what they show.
@@ -371,7 +369,7 @@ func (m *manager) settle(ctx context.Context) error {
 func (m *manager) statusForClaude(ctx context.Context) string {
 	s := m.state(ctx)
 	out := map[string]any{"computer": runtime.GOOS, "where": map[string]string{"": "not chosen yet", "local": "on this computer", "remote": "somewhere else"}[s.Mode],
-		"summary": s.Text, "checks": s.Checks, "last_problem": s.Problem, "sunshine": s.Games.Sunshine}
+		"summary": s.Text, "checks": s.Checks, "last_problem": s.Problem}
 	if s.Mode == "remote" {
 		out["is_codespace"] = strings.HasSuffix(s.Address, ".app.github.dev")
 	}

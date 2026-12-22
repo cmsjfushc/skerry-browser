@@ -53,32 +53,6 @@ dialog { border:0; border-radius:20px; padding:22px; width:min(440px,calc(100vw 
     <section id="share-box"><div class="head"><h2>Friends outside your home</h2><button id="share"></button></div><p class="soft small" id="share-text"></p></section>
     <section><h2>Is everything working?</h2><div id="checks"></div><div class="btns"><button id="details">Show details</button><button id="change">Change where Skerry is</button></div><pre id="log" hidden></pre></section>
   </div>
-  <section id="games" hidden>
-    <div class="head"><h2>Play Minecraft on another device</h2></div>
-    <p class="soft small">Minecraft runs on this computer with its graphics card, and you play it on another device at home. This uses a free program called Sunshine.</p>
-    <div class="row"><span class="dot" id="sun-dot"></span><span>Sunshine</span><span class="soft small" id="sun-text"></span></div>
-    <div class="btns"><button class="main" id="get-sunshine">Get Sunshine</button><button id="open-sunshine">Open Sunshine</button></div>
-    <div id="play-box" hidden>
-      <div class="row"><span class="dot" id="play-dot"></span><span>Play in a browser</span><span class="soft small" id="play-text"></span></div>
-      <ol class="small" id="play-steps" hidden>
-        <li>On the other device, on the same home network, open <b id="play-address"></b></li>
-        <li>The browser warns about the page because it is on your own computer. Check that the address is right, then choose Advanced, then Proceed.</li>
-        <li>Sign in with the name and password from <b>Show password</b>.</li>
-        <li>The first time, click your computer. It shows a PIN. Click <b>Enter PIN</b> here and type it into Sunshine.</li>
-        <li>Click your computer again, choose Desktop, then open Minecraft.</li>
-      </ol>
-      <div class="btns"><button class="main" id="play"></button><button id="play-password">Show password</button><button id="sunshine-pin">Enter PIN</button></div>
-      <p class="small" id="sun-warn" style="margin-top:12px"><b>Never share the password.</b> Anyone who signs in can control this whole computer. Turn this off when you are done.</p>
-    </div>
-    <details class="small" id="sun-steps" hidden><summary>Use the Moonlight app instead</summary>
-      <ol>
-        <li>On the other device, install Moonlight and use the same home network. <span id="sun-address"></span></li>
-        <li>Choose this computer in Moonlight. It shows a PIN. Type that into the PIN page in Sunshine.</li>
-        <li>Choose Desktop in Moonlight, then open Minecraft.</li>
-      </ol>
-      <div class="btns"><button id="get-moonlight">About Moonlight</button></div>
-    </details>
-  </section>
   <section id="claude" hidden>
     <div class="head"><h2>Ask Claude</h2><button id="new-chat">New chat</button><button id="claude-off">Remove key</button></div>
     <div id="claude-setup"><p class="soft small">Claude is an AI made by Anthropic. It can find out why Skerry is not working and help you fix it. It uses your own Anthropic API key, which you pay for by use.</p><div class="btns"><button class="main" id="claude-on">Set up Claude</button></div></div>
@@ -127,20 +101,8 @@ function time(s) { const d = Math.floor(s / 86400), h = Math.floor(s / 3600) % 2
 function draw(s) {
   now = s;
   $('setup').hidden = !!s.mode; $('panel').hidden = !s.mode;
-  if (!s.mode) { $('games').hidden = true; return; }
-  const sun = s.games.sunshine;
-  $('games').hidden = false;
-  $('sun-dot').className = `dot ${sun === 'running' ? 'ok' : sun === 'stopped' ? 'no' : ''}`;
-  $('sun-text').textContent = { missing: 'Not installed', stopped: 'Not running. Open it from the Start menu', running: 'Running' }[sun];
-  $('get-sunshine').hidden = sun !== 'missing'; $('open-sunshine').hidden = $('sun-steps').hidden = sun !== 'running';
-  $('sun-address').textContent = s.games.address ? `If this computer does not show up, add it by its address: ${s.games.address}` : '';
+  if (!s.mode) return;
   const local = s.mode === 'local', up = s.status === 'up', busy = !!s.job, e = s.engine;
-  const { on: playing, address, moved } = s.games.play;
-  $('play-box').hidden = !local || (sun !== 'running' && !playing);
-  $('play-dot').className = `dot ${playing ? moved ? 'no' : 'ok' : ''}`;
-  $('play-text').textContent = !playing ? 'Off. Nothing to install on the other device' : moved ? 'This computer has a new address. Turn this off and on again' : 'On, for your home network only';
-  $('play-steps').hidden = $('play-password').hidden = $('sunshine-pin').hidden = !playing; $('play-address').textContent = address;
-  $('play').textContent = playing ? 'Turn off' : 'Turn on'; $('play').disabled = busy;
   $('hero').className = `hero ${s.status}`;
   if ($('text').textContent !== s.text) $('text').textContent = s.text;
   document.title = `${up ? '●' : '○'} ${s.text}`;
@@ -183,20 +145,12 @@ $('choose-remote').onclick = async () => {
   const [b, token] = field('Access token (your own, not a friend’s)', { type: 'password', autocomplete: 'off' });
   if (await box('Connect to your Skerry', [a, b, text('For a codespace, port 8080 must be Public.', 'soft small')], [['Cancel'], ['Connect', true]])) act('remote', { url: address.value, token: token.value });
 };
-for (const name of ['start', 'open', 'restart', 'docker', 'codespaces', 'get-sunshine', 'open-sunshine', 'get-moonlight', 'sunshine-pin']) $(name).onclick = () => act(name);
+for (const name of ['start', 'open', 'restart', 'docker', 'codespaces']) $(name).onclick = () => act(name);
 $('stop').onclick = async () => { const on = now.engine?.people.filter((p) => p.online).length; if (await box('Stop Skerry?', [text(on ? `${on} friend${on > 1 ? 's are' : ' is'} using it now and will be cut off.` : 'You can start it again any time.')], [['Cancel'], ['Stop', true]])) act('stop'); };
 $('new-token').onclick = async () => { if (await box('Get a new token?', [text('The old one stops working and Skerry restarts, which briefly disconnects everyone. Then press Open Skerry to sign in again. Your friends’ links keep working.')], [['Cancel'], ['Get new token', true]])) act('new-token'); };
 $('share').onclick = async () => {
   if (now.sharing) return act('unshare');
   if (await box('Turn sharing on?', [text('Anyone with an invite link can then reach your Skerry from the internet. Their browsing uses your home connection, so only invite people you trust. Traffic passes through Cloudflare, which could technically see it.')], [['Cancel'], ['Turn on', true]])) act('share');
-};
-$('play').onclick = async () => {
-  if (now.games.play.on) return act('unplay');
-  if (await box('Play in a browser?', [text('Devices on your home network can then open a page that shows this computer’s screen, after signing in with a password. Anyone with that password can control this whole computer.'), text('The first time downloads Moonlight Web, a free program by volunteers. If Windows asks about the firewall, allow private networks only.', 'soft small')], [['Cancel'], ['Turn on', true]])) act('play');
-};
-$('play-password').onclick = async () => {
-  const a = await act('play-password'); if (!a) return;
-  await box('Sign in on the other device', [field('Name', { readOnly: true, value: a.name })[0], field('Password', { readOnly: true, value: a.password })[0], text('Only for your own devices.', 'soft small')], [['Done', true]]);
 };
 $('change').onclick = async () => { if (await box('Change where Skerry is?', [text('This only changes what the manager looks at. A running Skerry keeps running.')], [['Cancel'], ['Continue', true]])) act('mode', { mode: '' }); };
 async function showLog() { if (!$('log').hidden) { const t = (await call('/log')).text || 'Nothing to show yet.'; if ($('log').textContent !== t) { $('log').textContent = t; $('log').scrollTop = 1e9; } } }
@@ -238,7 +192,7 @@ $('claude-off').onclick = async () => { if (await box('Remove the key?', [text('
 let timer;
 async function refresh() {
   clearTimeout(timer);
-  try { draw(await call('/state')); await showLog(); $('gone').hidden = true; } catch { $('gone').hidden = false; $('games').hidden = $('panel').hidden = $('setup').hidden = true; }
+  try { draw(await call('/state')); await showLog(); $('gone').hidden = true; } catch { $('gone').hidden = false; $('panel').hidden = $('setup').hidden = true; }
   clearTimeout(timer); timer = setTimeout(refresh, 3000);
 }
 fetch('/alive', { headers }).then((r) => r.text()).catch(() => {});

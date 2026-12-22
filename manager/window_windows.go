@@ -32,11 +32,6 @@ func openLink(url string) error {
 	return exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start()
 }
 
-func sunshineInstalled() bool {
-	_, err := os.Stat(filepath.Join(os.Getenv("ProgramFiles"), "Sunshine", "sunshine.exe"))
-	return err == nil
-}
-
 // dockerHomes lists where Docker Desktop installs itself: for everybody, or for one person.
 func dockerHomes() []string {
 	var homes []string
