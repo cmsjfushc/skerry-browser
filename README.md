@@ -38,6 +38,7 @@ backend/
   guard.js              keeps browsing away from private network addresses
   vpn.js, get-vpn.js    the optional VPN
   get-adblock.js        downloads the ad blocker
+  blocklist.js, get-blocklist.js   blocked websites
   movies.js             keeps and plays your own movie files
   away.js               auto-clear when you are away
   page-script.js        makes dropdown lists work in a streamed page
@@ -188,6 +189,14 @@ Web games run on the engine, for example the free official [Minecraft Classic](h
 - **On a phone:** buttons appear. Drag to look, tap to click, hold to dig. Turn the phone sideways. **Leave** gives control back.
 
 3D is drawn by the engine's processor, not a graphics card, so expect a low frame rate in bigger games. If it is slow, choose **Settings > Picture quality > Low** and make the window smaller.
+
+## Blocked websites
+
+Adult websites are blocked for everybody who uses the engine, in private tabs too. The list of about 64,000 sites comes from [StevenBlack/hosts](https://github.com/StevenBlack/hosts) (MIT) and is downloaded during installation. Under **Settings > Blocked websites** the owner can block more sites, always allow one, or turn it off.
+
+- It blocks whole websites, not single pictures or pages. Search results and social media can still show adult content.
+- New sites are missed until the version in `backend/get-blocklist.js` is updated.
+- It does not work without an engine. With `ALLOW_PRIVATE_NETWORK` or your own proxy, only addresses you type are checked.
 
 ## My movies
 

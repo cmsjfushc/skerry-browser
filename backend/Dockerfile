@@ -9,8 +9,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app/backend
 COPY backend/package.json backend/package-lock.json ./
 RUN npm ci --omit=dev
-COPY backend/get-vpn.js backend/get-adblock.js ./
-RUN node get-vpn.js && node get-adblock.js
+COPY backend/get-*.js ./
+RUN node get-vpn.js && node get-adblock.js && node get-blocklist.js
 COPY backend/*.js ./
 COPY index.html style.css script.js /app/
 COPY assets /app/assets

@@ -21,7 +21,7 @@ import { fetchText } from './vpn.js';
  * @param {(data:object)=>string} o.newTicket
  * @param {(m:string)=>void} o.log
  */
-export function createSession({ dataDir, config, hooks, guard, connect, vpn, newTicket, log }) {
+export function createSession({ dataDir, config, hooks, guard, connect, vpn, blockList, newTicket, log }) {
   mkdirSync(dataDir, { recursive: true });
   // Left over from versions that had Tor.
   for (const old of ['tor', 'onion-profile', 'onion-downloads']) rmSync(path.join(dataDir, old), { recursive: true, force: true });
@@ -73,7 +73,7 @@ export function createSession({ dataDir, config, hooks, guard, connect, vpn, new
   }
   const engineOptions = async (kind) => {
     const { display, audio, env } = await desktop();
-    return { kind, dataDir, display, audio, env, noSandbox: config.noSandbox, extraArgs: config.extraArgs, guard, adBlock };
+    return { kind, dataDir, display, audio, env, noSandbox: config.noSandbox, extraArgs: config.extraArgs, guard, adBlock, isBlocked: (host) => !!blockList?.has(host) };
   };
 
   function regularEngine() {
@@ -108,6 +108,7 @@ export function createSession({ dataDir, config, hooks, guard, connect, vpn, new
       mode = tabMode(mode);
       if (typeof id !== 'string' || !/^[\w-]{1,40}$/.test(id)) return;
       const clean = checkUrl(url, config.allowPrivateNetwork);
+      if (!guard && blockList?.has(new URL(clean).hostname)) throw new Error('This website is on the block list.');
       const engine = await regularEngine();
       await engine.open(id, mode, clean);
       if (shown.id === id) await engine.activate(id, shown.epoch);

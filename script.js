@@ -109,7 +109,7 @@ function applySettings() {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => applySettings());
 
 function remember(tab) {
-  if (tab.mode !== 'regular' || !settings.saveHistory || !/^https?:/.test(tab.url)) return;
+  if (tab.mode !== 'regular' || tab.blocked || !settings.saveHistory || !/^https?:/.test(tab.url)) return;
   const newest = history[0];
   if (newest?.url === tab.url) { if (tab.title) newest.title = tab.title; }
   else history.unshift({ url: tab.url, title: tab.title, time: Date.now() });
@@ -201,7 +201,7 @@ function receive(m) {
       engine.vpn = m.vpn || null;
       engine.adBlock = m.adBlock;
       sendAdBlock();
-      if (engine.owner) engine.send('movies');
+      if (engine.owner) { engine.send('movies'); engine.send('blocklist'); }
       if (m.cleared) clearLocal();
       syncAutoClear(m.autoClear);
       engine.send('people');
@@ -220,9 +220,10 @@ function receive(m) {
       const moved = tab.url !== m.tab.url || tab.title !== m.tab.title;
       Object.assign(tab, m.tab);
       if (moved && !tab.loading) remember(tab);
+      if (tab.blocked && history[0]?.url === tab.url) { history.shift(); store.set('history', history); }
       saveTabs();
       renderTabs();
-      if (tab === currentTab()) renderToolbar();
+      if (tab === currentTab()) { renderToolbar(); renderNotice(tab); }
       break;
     }
     case 'opened': {
@@ -239,6 +240,7 @@ function receive(m) {
     case 'people': engine.people = m.list; drawPeople(); break;
     case 'cleared': clearLocal(); break;
     case 'vpn': vpnChanged(m); break;
+    case 'blocklist': engine.blockList = m; $('#blocklist')?.replaceChildren(...blockRows()); break;
     case 'movies': movies.info = m; drawMovies(); break;
     case 'movieAdded': movies.waiting.get(m.ref)?.(m); movies.waiting.delete(m.ref); break;
     case 'renewed': tokenRenewed(m.token); break;
@@ -712,6 +714,8 @@ function renderNotice(tab) {
     content = ['engine', 'Lost the connection to your engine. Trying again…', h('button', { className: 'small', onclick: () => engine.disconnect() }, 'Work without it')];
   } else if (engine.ready && tab.view === 'web' && ['starting', 'error'].includes(engine.vpn?.state)) {
     content = ['warn', engine.vpn.state === 'starting' ? 'The VPN is connecting. Pages load once it is ready.' : 'The VPN is not connected, so pages are blocked to hide your address.', h('button', { className: 'small', onclick: () => openPage('settings') }, 'VPN settings')];
+  } else if (usesEngine(tab) && tab.blocked) {
+    content = ['lock', 'This website is on the block list, so it was not opened.', h('button', { className: 'small', onclick: () => (tab.canBack ? navigation.back(tab) : showHome(tab)) }, 'Go back')];
   } else if (tab.view === 'web' && tab.frame) {
     content = ['info', 'Embedded page. If it stays blank, the site does not allow embedding.', h('button', { className: 'small', onclick: () => openOutside(tab.url) }, 'Open outside')];
   }
@@ -798,6 +802,7 @@ const PAGES = {
       engine.ready && engine.owner && group('Friends', 'Everyone you invite gets a separate browser with their own tabs, logins and downloads. They cannot see yours.',
         h('div', { id: 'people' }, peopleRows()),
         h('div', { className: 'row' }, h('div', {}, 'Invite someone', h('small', {}, 'Makes a private link for one person.')), h('button', { className: 'btn main', onclick: invite }, 'Invite'))),
+      engine.ready && engine.owner && group('Blocked websites', 'Blocks adult websites and any others you add, in every tab, for you and your friends. Only you can change this.', h('div', { id: 'blocklist' }, blockRows())),
       group('Search', '',
         choice('search', 'Search engine', '', Object.fromEntries(Object.entries(SEARCH).map(([k, v]) => [k, v.name]))),
         toggle('suggestions', 'Suggestions from the search engine', 'Sends what you type to your search engine through your engine. Never used in private tabs. Suggestions from your own history and bookmarks always work.')),
@@ -1616,6 +1621,20 @@ async function vpnSetup() {
 const peopleRows = () => engine.people.map((p) => h('div', { className: 'row' },
   h('div', {}, p.name, h('small', {}, p.online ? 'Using Skerry now' : 'Not connected')),
   h('button', { className: 'btn danger', onclick: () => uninvite(p) }, 'Remove')));
+function blockRows() {
+  const b = engine.blockList;
+  if (!b) return [];
+  const site = (name, note) => h('div', { className: 'row' }, h('div', {}, name, h('small', {}, note)),
+    h('button', { className: 'btn', onclick: () => engine.send('blocklist', { remove: name }) }, 'Remove'));
+  const add = async (title, action, key) => { const r = await formBox(title, { site: ['Website', ''] }, action); if (r?.site.trim()) engine.send('blocklist', { [key]: r.site }); };
+  return [
+    h('label', { className: 'row' }, h('div', {}, 'Block these websites', h('small', {}, b.ready ? `${b.ready.toLocaleString()} adult websites, plus your own` : 'The ready-made list is not installed, so only your own websites are blocked. Update the engine to get it.')),
+      h('input', { type: 'checkbox', className: 'switch', checked: b.on, onchange: (e) => engine.send('blocklist', { on: e.target.checked }) })),
+    h('div', { className: 'row' }, h('div', {}, 'Your own list', h('small', {}, 'Block another website, or always allow one that is blocked by mistake.')),
+      h('div', { className: 'btns' }, h('button', { className: 'btn', onclick: () => add('Always allow a website', 'Allow', 'allow') }, 'Allow a site'), h('button', { className: 'btn main', onclick: () => add('Block a website', 'Block', 'block') }, 'Block a site'))),
+    ...b.sites.map((name) => site(name, 'Blocked')), ...b.allowed.map((name) => site(name, 'Always allowed')),
+  ];
+}
 function drawPeople() { $('#people')?.replaceChildren(...peopleRows()); }
 
 async function invite() {

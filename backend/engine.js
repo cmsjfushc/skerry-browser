@@ -49,6 +49,7 @@ export class Engine extends EventEmitter {
    * @param {object} o.env          where this person's sound server is
    * @param {string} [o.guard]      proxy that blocks private addresses (see guard.js)
    * @param {boolean} o.noSandbox
+   * @param {Function} [o.isBlocked] tells whether a host name is on the block list
    * @param {boolean} [o.adBlock]   whether to block ads
    * @param {string[]} [o.extraArgs] extra Chromium flags
    */
@@ -188,7 +189,9 @@ export class Engine extends EventEmitter {
 
   describe(tab) {
     const { id, mode, url, title, loading, canBack, canForward, security, icon } = tab;
-    return { id, mode, url, title, loading, canBack, canForward, security, icon };
+    let blocked = false;
+    try { blocked = !!this.isBlocked?.(new URL(url).hostname); } catch { /* no address yet */ }
+    return { id, mode, url, title, loading, canBack, canForward, security, icon, blocked };
   }
 
   changed(tab) {
@@ -384,15 +387,28 @@ export class Engine extends EventEmitter {
   }
 
   /** Shows one tab on the user's screen. Other tabs keep running and playing sound. */
-  async activate(id, epoch) {
+  /** Shows one tab. Requests take turns, because Chromium allows one picture stream per tab. */
+  activate(id, epoch) {
     const previous = this.tabs.get(this.activeId);
+    if (previous) { previous.inflight = 0; previous.held = []; }
     this.activeId = id;
     this.epoch = epoch;
-    if (previous) {
-      previous.inflight = 0;
-      previous.held = [];
-      await previous.cdp.send('Page.stopScreencast').catch(() => {});
-    }
+    return this.updatePicture();
+  }
+
+  updatePicture() {
+    const turn = this.pictureTurn = (this.pictureTurn || 0) + 1;
+    const before = this.pictureJob || Promise.resolve();
+    // A page that hangs must not hold up the other tabs.
+    const patience = new Promise((r) => setTimeout(r, 5000).unref());
+    this.pictureJob = Promise.race([before.catch(() => {}), patience]).then(() => (turn === this.pictureTurn ? this.startPicture() : null));
+    return this.pictureJob;
+  }
+
+  async startPicture() {
+    const id = this.activeId;
+    await this.streaming?.cdp.send('Page.stopScreencast').catch(() => {});
+    this.streaming = null;
     const tab = this.tabs.get(id);
     if (!tab || this.activeId !== id) return;
     const { width, height, dpr, zoom, quality } = this.view;
@@ -404,6 +420,7 @@ export class Engine extends EventEmitter {
       deviceScaleFactor: scale, mobile: false,
     });
     if (this.activeId !== id) return;
+    this.streaming = tab;
     await tab.cdp.send('Page.startScreencast', {
       format: 'jpeg', quality: QUALITY[quality] ?? 65,
       maxWidth: Math.round(width * dpr), maxHeight: Math.round(height * dpr), everyNthFrame: 1,
@@ -430,7 +447,8 @@ export class Engine extends EventEmitter {
   async pausePicture() {
     const tab = this.tabs.get(this.activeId);
     this.activeId = null;
-    if (tab) { tab.inflight = 0; tab.held = []; await tab.cdp.send('Page.stopScreencast').catch(() => {}); }
+    if (tab) { tab.inflight = 0; tab.held = []; }
+    await this.updatePicture();
   }
 
   // ---------- mouse and keyboard ----------

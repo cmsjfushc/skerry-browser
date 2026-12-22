@@ -4,6 +4,7 @@
 // link or redirect anywhere and a domain name can point at a private address. So regular
 // Chromium goes through the small proxy below, which looks up every name itself and only
 // connects to public addresses. It listens on this computer only and logs nothing.
+// It also refuses the websites in blocklist.js.
 // When the VPN (vpn.js) is switched on, every connection goes through it or fails.
 
 import dns from 'node:dns/promises';
@@ -66,15 +67,17 @@ async function connectPublic(host, port) {
   throw problem;
 }
 
-export async function startGuard(vpn = null) {
+export async function startGuard(vpn = null, blockList = null) {
   const open = new Set();
   const connect = async (host, port) => {
+    if (blockList?.has(host)) throw new Error('blocked');
     if (!vpn?.enabled) return connectPublic(host, port);
     if (isPrivateHost(host.toLowerCase().replace(/\.$/, ''))) throw new Error('private');
     return vpn.connect(host, port);
   };
   const drop = () => { for (const s of open) s.destroy(); };
   vpn?.on('switch', drop);
+  blockList?.on('change', drop);           // so it also counts for pages that are already open
   /** Refuses a connection that was started just before the VPN was switched. */
   const connectNow = async (host, port) => {
     const before = vpn?.enabled;
@@ -98,9 +101,9 @@ export async function startGuard(vpn = null) {
       upstream.on('error', () => res.destroy());
       res.on('close', () => upstream.destroy());
       req.pipe(upstream);
-    } catch {
-      if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end(vpn?.enabled && vpn.status.state !== 'on' ? 'The VPN is not connected, so Skerry blocked this page to keep your address hidden.' : 'Skerry could not reach this address, or it is inside the engine’s own network.');
+    } catch (e) {
+      if (!res.headersSent) res.writeHead(e.message === 'blocked' ? 403 : 502, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end(e.message === 'blocked' ? 'This website is on the block list.' : vpn?.enabled && vpn.status.state !== 'on' ? 'The VPN is not connected, so Skerry blocked this page to keep your address hidden.' : 'Skerry could not reach this address, or it is inside the engine’s own network.');
     }
   });
   server.on('connect', async (req, client, head) => {

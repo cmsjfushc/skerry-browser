@@ -15,6 +15,7 @@ import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
+import { BlockList } from './blocklist.js';
 import { startGuard } from './guard.js';
 import { Movies } from './movies.js';
 import { OWNER, People } from './people.js';
@@ -75,7 +76,8 @@ export async function createSkerry(config, hooks = {}) {
   // Skipped only if you allow private addresses or bring your own proxy.
   const ownProxy = config.extraArgs.some((a) => a.startsWith('--proxy-server'));
   const vpn = config.allowPrivateNetwork || ownProxy ? null : new Vpn({ dataDir: config.dataDir, log, ...hooks.vpn });
-  const guard = vpn && await startGuard(vpn);
+  const blockList = new BlockList(config.dataDir, hooks.adultSites);
+  const guard = vpn && await startGuard(vpn, blockList);
   const movies = new Movies(config.dataDir);
   const tickets = new Map();       // one-time links for downloads and uploads
   const sessions = new Map();      // person id -> that person's own browser
@@ -93,7 +95,7 @@ export async function createSkerry(config, hooks = {}) {
   function sessionOf(person) {
     if (!sessions.has(person.id)) {
       sessions.set(person.id, createSession({
-        dataDir: folderOf(person), config, hooks, guard: guard?.address || '', connect: guard?.connect, vpn, newTicket, log,
+        dataDir: folderOf(person), config, hooks, guard: guard?.address || '', connect: guard?.connect, vpn, blockList, newTicket, log,
       }));
     }
     return sessions.get(person.id);
@@ -122,6 +124,7 @@ export async function createSkerry(config, hooks = {}) {
       }
       return [];
     },
+    blocklist: (m) => (['on', 'block', 'allow', 'remove'].some((k) => k in m) ? blockList.change(m) : blockList.describe()),
     movies: () => movies.describe(),
     movieAdd({ ref, name, size }) {
       try { const { id } = movies.add({ name, size }); return [movies.describe(), { t: 'movieAdded', ref, id }]; } catch (e) { return { t: 'movieAdded', ref, error: e.message }; }

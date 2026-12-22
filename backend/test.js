@@ -12,6 +12,7 @@ import WebSocket from 'ws';
 import { startDesktop } from './session.js';
 import { Movies } from './movies.js';
 import { Engine, findAdBlocker } from './engine.js';
+import { BlockList } from './blocklist.js';
 import { isPrivateAddress, startGuard } from './guard.js';
 import { createSession } from './session.js';
 import { fetchText, readWireGuard } from './vpn.js';
@@ -451,4 +452,56 @@ test('the engine keeps no list of visited sites on its computer', async () => {
       assert.ok(!text.includes(new URL(base).host) && !text.includes('Page two') && !text.includes('earlier version'), name);
     }
   } finally { await engine.stop(); stop(); rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('the block list covers whole websites and only the owner can change it', async () => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'skerry-block-'));
+  const list = new BlockList(folder, new Set(['adult.example', 'pics.shared.example']));
+  const has = (...names) => names.map((n) => list.has(n));
+  assert.deepEqual(has('adult.example', 'WWW.Adult.Example.', 'a.b.adult.example', 'pics.shared.example', 'any.xxx'), [true, true, true, true, true]);
+  assert.deepEqual(has('shared.example', 'notadult.example', 'example', 'essex.example'), [false, false, false, false]);
+  list.change({ block: 'https://www.Games.example/play?x=1' });
+  list.change({ allow: 'ok.adult.example' });
+  assert.deepEqual(has('games.example', 'm.games.example', 'ok.adult.example', 'adult.example'), [true, true, false, true]);
+  assert.throws(() => list.change({ block: 'not a site' }), /look like a website/);
+  const again = new BlockList(folder, new Set());
+  assert.deepEqual([again.has('games.example'), again.describe().allowed], [true, ['ok.adult.example']]);
+  list.change({ remove: 'games.example' });
+  assert.equal(list.has('games.example'), false);
+  list.change({ on: false });
+  assert.equal(list.has('adult.example'), false);
+
+  // The proxy refuses it for plain and encrypted connections, before looking anything up.
+  list.change({ on: true });
+  const guard = await startGuard(null, list);
+  const [host, port] = guard.address.split(':');
+  const first = (text) => new Promise((resolve) => { const s = net.connect(port, host, () => s.write(text)); s.once('data', (d) => { resolve(String(d)); s.destroy(); }); });
+  assert.match(await first('GET http://adult.example/ HTTP/1.1\r\nHost: adult.example\r\n\r\n'), /^HTTP\/1.1 403/);
+  assert.match(await first('CONNECT adult.example:443 HTTP/1.1\r\nHost: adult.example\r\n\r\n'), /^HTTP\/1.1 502/);
+  guard.stop();
+
+  const inbox = [];
+  forget(); send('invite', { name: 'Block friend' });
+  const guest = await connect((await until((m) => m.t === 'invited')).token, inbox);
+  guest.s.send(JSON.stringify({ t: 'blocklist', on: false }));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.ok(!inbox.some((m) => m.t === 'blocklist'));
+  forget(); send('blocklist');
+  assert.equal((await until((m) => m.t === 'blocklist')).on, true);
+  guest.s.close();
+  rmSync(folder, { recursive: true, force: true });
+});
+
+test('switching tabs quickly never breaks the picture', async () => {
+  forget();
+  for (const id of ['q1', 'q2']) send('open', { id, mode: 'regular', url: `${base}/two` });
+  await until((m) => m.tab?.id === 'q2' && m.tab.title === 'Page two');
+  forget();
+  for (let i = 0; i < 12; i++) {
+    send('show', { id: i % 3 ? 'q1' : 'q2', epoch: 100 + i });
+    send('view', { width: 800 + i, height: 600, dpr: 1, zoom: 1, quality: 'medium' });
+  }
+  await until((m) => m.t === 'frame' && m.epoch === 111);
+  assert.deepEqual(seen.filter((m) => m.t === 'error'), []);
+  send('close', { id: 'q1' }); send('close', { id: 'q2' });
 });

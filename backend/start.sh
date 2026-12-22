@@ -15,6 +15,7 @@ install_missing() {
   fi
   [ -d node_modules/ws ] && [ -d node_modules/puppeteer-core ] || npm ci --omit=dev || return 1
   [ -x bin/wireproxy ] || node get-vpn.js || echo "The VPN program could not be installed. Everything else still works."
+  node get-blocklist.js || echo "The block list could not be installed. Everything else still works."
   node get-adblock.js || echo "The ad blocker could not be installed. Everything else still works."
 }
 
