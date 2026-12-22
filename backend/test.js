@@ -10,6 +10,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import WebSocket from 'ws';
 import { startDesktop } from './session.js';
+import { Saved } from './saved.js';
 import { Movies } from './movies.js';
 import { Engine, findAdBlocker } from './engine.js';
 import { BlockList } from './blocklist.js';
@@ -574,4 +575,22 @@ test('a second name lookup helps when the first gives no answer, and only then',
   await assert.rejects(network.connect('home.example', 443), /private/);
   sockets.forEach((s) => s.destroy());
   server.close();
+});
+
+test('bookmarks and settings are kept per person, and only in a safe form', () => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'skerry-saved-'));
+  const saved = new Saved(folder);
+  assert.equal(saved.put('bookmarks', [{ url: 'https://a.example/', title: 'A', extra: 1 }, { url: 'javascript:alert(1)', title: 'bad' }, null]), 1);
+  assert.equal(saved.put('prefs', { theme: 'dark', clock: 'yes', engineUrl: 'https://evil.example', shortcuts: [{ url: 'https://b.example/', title: 'B' }, { url: 'data:x' }] }), 1);
+  assert.equal(saved.put('prefs', { theme: 'light' }), 2);
+  saved.put('photo', 'data:image/png;base64,AAAA"); color: red');
+  const again = new Saved(folder).describe();
+  assert.equal(again.id, saved.id);
+  assert.deepEqual(again.items.bookmarks.value, [{ url: 'https://a.example/', title: 'A', icon: '' }]);
+  assert.deepEqual(again.items.prefs, { rev: 2, value: { theme: 'light' } });
+  assert.equal(again.items.photo.value, '');
+  for (const key of ['history', '__proto__', 'constructor']) assert.throws(() => saved.put(key, []));
+  saved.forget();
+  assert.deepEqual(new Saved(folder).describe().items, {});
+  rmSync(folder, { recursive: true });
 });

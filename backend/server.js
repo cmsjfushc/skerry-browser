@@ -95,7 +95,7 @@ export async function createSkerry(config, hooks = {}) {
   function sessionOf(person) {
     if (!sessions.has(person.id)) {
       sessions.set(person.id, createSession({
-        dataDir: folderOf(person), config, hooks, guard: guard?.address || '', connect: guard?.connect, vpn, blockList, newTicket, log,
+        dataDir: folderOf(person), person: person.id, config, hooks, guard: guard?.address || '', connect: guard?.connect, vpn, blockList, newTicket, log,
       }));
     }
     return sessions.get(person.id);

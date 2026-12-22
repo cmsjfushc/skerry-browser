@@ -227,7 +227,8 @@ If the VPN stops, pages stop loading. They never go around it, also after a rest
 
 ## Privacy
 
-- No accounts, analytics, ads or trackers. Settings, bookmarks and history stay in your browser's storage.
+- No analytics, ads or trackers. History stays in your browser's storage.
+- **Bookmarks and settings** are also saved on your engine's computer (`saved.json` in each person's folder), so they are there on every device where that person connects. Whoever runs the engine could read them. Removing a friend deletes theirs. **Reset Skerry** deletes your copy too. Without an engine they stay in your browser only.
 - The engine does not log or store visitors' IP addresses and never passes them to websites.
 - The browser you open Skerry in only records Skerry's own address and the title "Skerry" in its history, and the engine keeps no list of visited sites. Skerry's own history list is separate: turn it off under **Settings > Privacy**. Pages opened in a normal tab are recorded as usual.
 - **Clear everything when I am away** (Settings, off at first) deletes your history, open tabs, site logins and downloads once Skerry has been closed or in the background for the time you choose. The engine clears its part on time, or when it next starts. Each device clears its own history when Skerry is next opened there.

@@ -95,11 +95,15 @@ const savedList = (key) => { const list = store.get(key, []); return Array.isArr
 let bookmarks = savedList('bookmarks');
 let history = savedList('history');
 
+// What follows a person to their other devices. The rest, such as volume, belongs to one device.
+const PREFS = ['theme', 'search', 'scene', 'name', 'suggestions', 'saveHistory', 'restoreTabs', 'bookmarksBar', 'adBlock', 'clock', 'shortcuts'];
+
 function setSetting(key, value) {
   settings[key] = value;
   // Only what was changed is saved, so new built-in choices still arrive.
   const changed = Object.fromEntries(Object.entries(settings).filter(([k, v]) => !same(v, DEFAULTS[k])));
   if (!store.set('settings', changed)) toast('This browser is not letting Skerry save settings.');
+  if (PREFS.includes(key)) sync.changed('prefs');
   applySettings();
 }
 
@@ -195,7 +199,10 @@ const engineText = () => ({
 
 function receive(m) {
   switch (m.t) {
+    case 'saved': sync.receive(m); break;
+    case 'savedOne': sync.confirmed(m); break;
     case 'welcome': {
+      sync.live = false;
       engine.retry = 0;
       engine.files = new Map(m.files.map((f) => [f.id, f]));
       engine.hasSound = m.audio;
@@ -828,7 +835,7 @@ const PAGES = {
         choice('theme', 'Theme', '', { system: 'Match device', light: 'Light', dark: 'Dark' }),
         toggle('bookmarksBar', 'Show bookmarks bar'),
         h('div', { className: 'row' }, h('div', {}, 'New tab page', h('small', {}, 'Background, clock, your name and shortcuts')), h('button', { className: 'btn', onclick: customize }, 'Customize'))),
-      group('Privacy', 'Skerry has no accounts, analytics or trackers. Your settings, bookmarks and history stay in this browser’s own storage.',
+      group('Privacy', engine.ready ? 'Skerry has no analytics or trackers. Your bookmarks and settings are saved on your engine’s computer, so they are there on every device where you connect. Whoever runs the engine could read them. Your history stays in this browser.' : 'Skerry has no analytics or trackers. Your settings, bookmarks and history stay in this browser’s own storage.',
         engine.ready && (engine.adBlock
           ? toggle('adBlock', 'Block ads and trackers', 'Uses uBlock Origin Lite, in private tabs too. If a site does not work, turn this off and reload the page.', sendAdBlock)
           : h('div', { className: 'row' }, h('div', {}, 'Block ads and trackers', h('small', {}, 'The ad blocker is not installed on this engine. Update the engine to get it.')))),
@@ -956,10 +963,88 @@ function privateNote() {
     h('li', {}, 'Websites, your network and whoever runs your engine can still see your activity.')));
 }
 
+// ===================================================================== the same bookmarks and settings on every device
+// The engine keeps one copy per person (backend/saved.js). History is never sent.
+
+const sync = {
+  // person and id say whose copy this device has, revs how new it is, dirty what was changed here since.
+  meta: { person: '', id: '', revs: {}, dirty: {}, ...store.get('sync', {}) },
+  turn: 0, timer: null,
+
+  parts: {
+    photo: { get: () => store.get('photo', ''), empty: '', set: (v) => (v ? store.set('photo', v) : store.remove('photo')) },
+    bookmarks: { get: () => bookmarks, empty: [], set: (v) => { bookmarks = v.filter((b) => typeof b?.url === 'string'); store.set('bookmarks', bookmarks); } },
+    prefs: {
+      get: () => Object.fromEntries(PREFS.filter((k) => !same(settings[k], DEFAULTS[k])).map((k) => [k, settings[k]])),
+      empty: {},
+      set(v) {
+        for (const k of PREFS) settings[k] = v[k] ?? DEFAULTS[k];
+        if (!(settings.search in SEARCH)) settings.search = DEFAULTS.search;
+        store.set('settings', Object.fromEntries(Object.entries(settings).filter(([k, x]) => !same(x, DEFAULTS[k]))));
+      },
+    },
+  },
+
+  keep() { store.set('sync', this.meta); },
+  changed(key) {
+    this.meta.dirty[key] = ++this.turn;
+    this.keep();
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.push(), 600);
+  },
+  push() {
+    if (!engine.ready || !this.live) return;      // it is sent after the next connection
+    for (const [key, turn] of Object.entries(this.meta.dirty)) {
+      let value = this.parts[key]?.get();
+      const tooBig = () => JSON.stringify(value ?? null).length > 3_000_000;
+      if (key === 'bookmarks' && tooBig()) value = value.map((b) => ({ ...b, icon: '' }));
+      if (value === undefined || tooBig()) continue;
+      engine.send('save', { key, turn: Number(turn) || 0, value });
+    }
+  },
+  confirmed({ key, turn, rev }) {
+    this.meta.revs[key] = rev;
+    if (this.meta.dirty[key] === turn) delete this.meta.dirty[key];
+    this.keep();
+  },
+
+  /** Brings this device and the engine's copy together after connecting. */
+  receive({ person, id, items }) {
+    const samePerson = !this.meta.person || this.meta.person === person;
+    const known = this.meta.person === person && this.meta.id === id;
+    const revs = {};
+    let news = false;
+    for (const [key, part] of Object.entries(this.parts)) {
+      const theirs = items[key], mine = part.get(), dirty = !!this.meta.dirty[key];
+      let result = mine;
+      if (known && theirs?.rev === this.meta.revs[key]) result = mine;                       // nothing new on the engine
+      else if (theirs && key === 'bookmarks' && (dirty || (samePerson && !known))) {          // changed in both places: keep all
+        const have = new Set(theirs.value.map((b) => b.url));
+        result = [...theirs.value, ...mine.filter((b) => !have.has(b.url))];
+        if (result.length > theirs.value.length) this.meta.dirty[key] = ++this.turn;
+      } else if (theirs && !(known && dirty)) { result = theirs.value; delete this.meta.dirty[key]; }
+      else if (!theirs && samePerson && !same(mine, part.empty)) this.meta.dirty[key] = ++this.turn;
+      else if (!theirs && !samePerson) { result = part.empty; delete this.meta.dirty[key]; }    // someone else uses this browser now
+      if (theirs) revs[key] = theirs.rev;
+      if (!same(result, mine)) { part.set(result); news = true; }
+    }
+    Object.assign(this.meta, { person, id, revs });
+    this.keep();
+    this.live = true;
+    this.push();
+    if (!news) return;
+    applySettings();
+    sendAdBlock();
+    renderToolbar();
+    if (['home', 'bookmarks', 'settings'].includes(currentTab()?.view) && !document.activeElement?.value) renderPage();
+  },
+};
+
 // ===================================================================== bookmarks and shortcuts
 
 function saveBookmarks() {
   store.set('bookmarks', bookmarks);
+  sync.changed('bookmarks');
   renderBookmarksBar();
   renderToolbar();
   if (currentTab()?.view === 'bookmarks') renderPage();
@@ -1040,7 +1125,7 @@ async function customize() {
     h('p', { className: 'soft' }, 'Right-click or long-press a shortcut to edit it.')], [['Cancel', null], ['Save', true, 'main']]);
   if (!ok) return;
   if (scene.value === 'photo' && photo.files[0]) {
-    try { if (!store.set('photo', await shrinkPhoto(photo.files[0]))) toast('That photo is too big to save.'); } catch { toast('That file is not a photo Skerry can read.'); }
+    try { if (store.set('photo', await shrinkPhoto(photo.files[0]))) sync.changed('photo'); else toast('That photo is too big to save.'); } catch { toast('That file is not a photo Skerry can read.'); }
   }
   settings.name = name.value.trim();
   settings.clock = clock.checked;
@@ -1111,9 +1196,10 @@ function syncAutoClear(onEngine) {
 }
 
 async function resetAll() {
-  if (!await confirmBox('Reset Skerry?', 'This deletes your settings, bookmarks, history and saved engine connection from this browser.', 'Reset')) return;
+  if (!await confirmBox('Reset Skerry?', engine.ready ? 'This deletes your settings, bookmarks and history here, and the copy of your bookmarks and settings that your other devices use.' : 'This deletes your settings, bookmarks, history and saved engine connection from this browser. If an engine keeps a copy of your bookmarks and settings, it comes back when you connect.', 'Reset')) return;
+  engine.send('forgetSaved');
   engine.disconnect();
-  for (const key of ['settings', 'bookmarks', 'history', 'tabs', 'token', 'photo', 'seen']) store.remove(key);
+  for (const key of ['settings', 'bookmarks', 'history', 'tabs', 'token', 'photo', 'seen', 'sync']) store.remove(key);
   location.reload();
 }
 

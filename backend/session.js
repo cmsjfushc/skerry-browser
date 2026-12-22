@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Saved } from './saved.js';
 import { Away } from './away.js';
 import { Engine, findAdBlocker } from './engine.js';
 import { checkUrl } from './guard.js';
@@ -21,7 +22,7 @@ import { fetchText } from './vpn.js';
  * @param {(data:object)=>string} o.newTicket
  * @param {(m:string)=>void} o.log
  */
-export function createSession({ dataDir, config, hooks, guard, connect, vpn, blockList, newTicket, log }) {
+export function createSession({ dataDir, person = 'owner', config, hooks, guard, connect, vpn, blockList, newTicket, log }) {
   mkdirSync(dataDir, { recursive: true });
   // Left over from versions that had Tor.
   for (const old of ['tor', 'onion-profile', 'onion-downloads']) rmSync(path.join(dataDir, old), { recursive: true, force: true });
@@ -31,6 +32,7 @@ export function createSession({ dataDir, config, hooks, guard, connect, vpn, blo
   let resting = null;
   const engines = { regular: null };
   const starting = { regular: null };
+  const saved = new Saved(dataDir);
   const away = new Away(dataDir, hooks.awayMinute);
   let awayTimer = null;
   let clearedWhileAway = false;
@@ -104,6 +106,8 @@ export function createSession({ dataDir, config, hooks, guard, connect, vpn, blo
   const BUTTONS = { 0: 'left', 1: 'middle', 2: 'right' };
 
   const handlers = {
+    save({ key, value, turn }) { send({ t: 'savedOne', key, turn: num(turn, 0, 1e9), rev: saved.put(key, value) }); },
+    forgetSaved() { saved.forget(); },
     async open({ id, mode, url }) {
       mode = tabMode(mode);
       if (typeof id !== 'string' || !/^[\w-]{1,40}$/.test(id)) return;
@@ -280,6 +284,7 @@ export function createSession({ dataDir, config, hooks, guard, connect, vpn, blo
       const tabs = Object.values(engines).flatMap((e) => (e ? [...e.tabs.values()].map((t) => e.describe(t)) : []));
       const files = Object.values(engines).flatMap((e) => (e ? [...e.files.values()] : []));
       send({ t: 'welcome', tabs, files, vpn: vpn?.describe(), autoClear: away.minutes, adBlock: !!findAdBlocker(), cleared, ...extra });
+      send({ ...saved.describe(), person });
     },
 
     detach(ws) {
