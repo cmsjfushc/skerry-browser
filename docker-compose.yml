@@ -27,5 +27,32 @@ services:
     depends_on: [skerry]
     command: tunnel --no-autoupdate --url http://skerry:8080
 
+  # Optional: play a game that runs on this computer in a browser tab at home. Skerry Manager
+  # sets this up (see manager/play.go). It needs Sunshine and a certificate in ./play
+  play:
+    image: mrcreativ3001/moonlight-web-stream:v3.1.0@sha256:b68f8c2810ce90c0c05015b87e8ff3e1643acebf5d23a527a525ed1c83becdb7
+    profiles: ["play"]
+    restart: "no"
+    networks: [play]            # away from Skerry
+    ports:                      # only the home network address, never the internet
+      - "${PLAY_ADDRESS:-127.0.0.1}:8443:8443"
+      - "${PLAY_ADDRESS:-127.0.0.1}:40000-40010:40000-40010/udp"
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    volumes:
+      - play-data:/moonlight-web/server
+      - ./play:/certificate:ro
+    healthcheck: { disable: true }   # the built-in one looks at another port
+    environment:
+      BIND_ADDRESS: 0.0.0.0:8443
+      SSL_CERTIFICATE: /certificate/cert.pem
+      SSL_PRIVATE_KEY: /certificate/key.pem
+      WEBRTC_PORT_RANGE: "40000:40010"
+      WEBRTC_NAT_1TO1_HOST: ${PLAY_ADDRESS:-127.0.0.1}
+      DISABLE_DEFAULT_WEBRTC_ICE_SERVERS: "true"   # nothing outside the home is asked
+
+networks:
+  play:
+
 volumes:
   skerry-data:
+  play-data:

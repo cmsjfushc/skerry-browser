@@ -18,6 +18,7 @@ const (
 type games struct {
 	Sunshine string `json:"sunshine"` // missing, stopped or running
 	Address  string `json:"address"`  // this computer on the home network
+	Play     play   `json:"play"`
 }
 
 func gamesState() games {
