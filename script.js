@@ -52,6 +52,8 @@ function toast(message) {
 }
 
 const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
+/** Onion Mode has its own shortcuts, kept apart from the regular ones. */
+const shortcutKey = (mode) => (mode === 'onion' ? 'onionShortcuts' : 'shortcuts');
 const isOnion = (url) => hostOf(url).endsWith('.onion');
 
 function badge(url, image, name) {
@@ -81,13 +83,21 @@ const DEFAULTS = {
     { title: 'Reddit', url: 'https://www.reddit.com/' },
     { title: 'Archive', url: 'https://archive.org/' },
   ],
+  // Official addresses, from each project itself or github.com/alecmuffett/real-world-onion-sites.
+  // Copy them exactly: a look-alike onion address is a different, usually fake, site.
+  onionShortcuts: [
+    { title: 'Tor check', url: 'https://check.torproject.org/' },
+    { title: 'Onion list', url: 'https://github.com/alecmuffett/real-world-onion-sites' },
+    { title: 'Ahmia', url: 'http://juhanurmihxlp77nkq76byazcldy2hlmovfu2epvl5ankdibsot4csyd.onion/' },
+    { title: 'DuckDuckGo', url: 'https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/' },
+    { title: 'BBC News', url: 'https://www.bbcnewsd73hkzno2ini43t4gblxvycyac5aw4gnv7t2rccijh7745uqd.onion/' },
+    { title: 'NY Times', url: 'https://www.nytimesn7cgmftshazwhfgzm37qxb44r64ytbb2dj3x62d2lljsciiyd.onion/' },
+    { title: 'Guardian', url: 'https://www.guardian2zotagl6tmjucg3lrhxdk4dw3lhbqnkvvkywawy3oqfoprid.onion/' },
+    { title: 'ProPublica', url: 'https://p53lf57qovyuvwsc6xnrppyply3vtqm7l6pcobkmyqsiofyeznfu5uqd.onion/' },
+    { title: 'Proton Mail', url: 'https://protonmailrmez3lotccipshtkleegetolb73fuirgj7r4o4vfu7ozyd.onion/' },
+    { title: 'Tor Project', url: 'http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/' },
+  ],
 };
-// Published by the Tor Project and DuckDuckGo.
-const ONION_SHORTCUTS = [
-  { title: 'DuckDuckGo', url: 'https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/' },
-  { title: 'Tor Project', url: 'http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/' },
-  { title: 'Tor check', url: 'https://check.torproject.org/' },
-];
 
 const settings = { ...DEFAULTS, ...store.get('settings', {}) };
 let bookmarks = store.get('bookmarks', []);
@@ -761,7 +771,7 @@ const PAGES = {
     const form = h('form', { onsubmit: (e) => { e.preventDefault(); if (!list.choose?.()) go(input.value); } },
       icon('search'), input, h('button', { className: 'icon go', 'aria-label': 'Go' }, icon('forward')));
     attachSuggestions(input, list);
-    const shortcuts = tab.mode === 'onion' ? ONION_SHORTCUTS : settings.shortcuts;
+    const shortcuts = settings[shortcutKey(tab.mode)];
     const page = h('section', { className: 'home' },
       settings.clock && tab.mode === 'regular'
         ? h('div', { className: 'clock' }, clockText())
@@ -771,9 +781,9 @@ const PAGES = {
       h('div', { className: 'shortcuts' },
         shortcuts.map((s, i) => h('button', {
           className: 'shortcut', title: s.url, onclick: () => go(s.url),
-          oncontextmenu: tab.mode === 'onion' ? null : (e) => { e.preventDefault(); shortcutMenu(i, e.clientX, e.clientY); },
+          oncontextmenu: (e) => { e.preventDefault(); shortcutMenu(i, e.clientX, e.clientY); },
         }, badge(s.url, '', s.title), h('span', {}, s.title))),
-        tab.mode === 'regular' && h('button', { className: 'shortcut', onclick: () => editShortcut() }, h('span', { className: 'badge add' }, icon('plus')), h('span', {}, 'Add'))),
+        tab.mode !== 'private' && h('button', { className: 'shortcut', onclick: () => editShortcut() }, h('span', { className: 'badge add' }, icon('plus')), h('span', {}, 'Add'))),
       tab.mode !== 'regular' && modeNote(tab.mode),
       tab.mode === 'regular' && h('button', { className: 'customize', onclick: customize }, icon('edit'), 'Customize'));
     page.dataset.scene = scene;
@@ -956,22 +966,24 @@ function importBookmarks() {
 }
 
 async function editShortcut(index) {
-  const s = settings.shortcuts[index] || { title: '', url: '' };
+  const key = shortcutKey(currentMode);
+  const s = settings[key][index] || { title: '', url: '' };
   const r = await formBox(index === undefined ? 'Add shortcut' : 'Edit shortcut', { title: ['Name', s.title], url: ['Address', s.url] }, 'Save');
   if (!r?.url.trim()) return;
-  const target = understand(r.url, 'regular');
+  const target = understand(r.url, currentMode);
   if (!target.url || target.search) return toast('That does not look like a web address.');
-  const list = [...settings.shortcuts];
+  const list = [...settings[key]];
   list[index ?? list.length] = { title: r.title.trim() || hostOf(target.url), url: target.url };
-  setSetting('shortcuts', list);
+  setSetting(key, list);
   renderPage();
 }
 
 function shortcutMenu(index, x, y) {
+  const key = shortcutKey(currentMode);
   menu([
-    ['open', 'Open in new tab', () => newTab(currentMode, settings.shortcuts[index].url)],
+    ['open', 'Open in new tab', () => newTab(currentMode, settings[key][index].url)],
     ['edit', 'Edit', () => editShortcut(index)],
-    ['trash', 'Remove', () => { setSetting('shortcuts', settings.shortcuts.filter((_, i) => i !== index)); renderPage(); }],
+    ['trash', 'Remove', () => { setSetting(key, settings[key].filter((_, i) => i !== index)); renderPage(); }],
   ], x, y);
 }
 
