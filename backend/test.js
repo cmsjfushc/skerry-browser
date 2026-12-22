@@ -2,6 +2,7 @@
 // Uses a small local website, so no internet connection is needed.
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
@@ -10,6 +11,7 @@ import { after, before, test } from 'node:test';
 import WebSocket from 'ws';
 import { isPrivateAddress, startGuard } from './guard.js';
 import { createSession } from './session.js';
+import { fetchText, readWireGuard } from './vpn.js';
 import { checkUrl, createSkerry, readConfig } from './server.js';
 
 const PAGE = `<!doctype html><title>Home page</title><style>*{margin:0}a,input,select,button{position:absolute;left:0;width:200px;height:30px}</style>
@@ -21,6 +23,7 @@ const PAGE = `<!doctype html><title>Home page</title><style>*{margin:0}a,input,s
 
 let site, base, app, ws, dir, proxy, torLike = false;
 const seen = [];
+const trackerSaw = [];
 const waiting = [];
 const proxySockets = new Set();
 const send = (t, m = {}) => ws.send(JSON.stringify({ t, ...m }));
@@ -55,6 +58,8 @@ before(async () => {
   site = http.createServer((req, res) => {
     if (req.url === '/file') { res.setHeader('Content-Disposition', 'attachment; filename="hello.txt"'); return res.end('hello'); }
     if (req.url === '/torcheck') return res.end(JSON.stringify({ IsTor: torLike, IP: '192.0.2.1' }));
+    if (req.url.startsWith('/tracker')) { trackerSaw.push(req.headers.cookie || 'none'); res.setHeader('Set-Cookie', 'track=1; Max-Age=999'); res.setHeader('Content-Type', 'text/html'); return res.end('t'); }
+    if (req.url.startsWith('/embeds')) { const t = decodeURIComponent(req.url.split('?')[1]); res.setHeader('Content-Type', 'text/html'); return res.end(`<iframe id=f src="${t}"></iframe><script>let n=0;f.onload=()=>{if(++n===1)f.src="${t}?2";else document.title='embeds done'}</script>`); }
     if (req.url.startsWith('/cookie')) { const had = req.headers.cookie || 'none'; res.setHeader('Set-Cookie', 'a=1; Max-Age=999'); res.setHeader('Content-Type', 'text/html'); return res.end(`<title>${req.url} ${had}</title>`); }
     res.setHeader('Content-Type', 'text/html');
     res.end(req.url === '/two' ? '<title>Page two</title>two' : PAGE);
@@ -209,6 +214,14 @@ test('clearing site data removes cookies', async () => {
   assert.equal((await until((m) => m.tab?.id === 'n' && m.tab.title.startsWith('/cookie'))).tab.title, '/cookie none');
 });
 
+test('cookies that follow people between websites are blocked', async () => {
+  // localhost and 127.0.0.1 count as two different websites.
+  const other = base.replace('127.0.0.1', 'localhost');
+  forget(); send('open', { id: 'k', mode: 'regular', url: `${base}/embeds?${encodeURIComponent(`${other}/tracker`)}` });
+  await until((m) => m.tab?.id === 'k' && m.tab.title === 'embeds done');
+  assert.deepEqual(trackerSaw, ['none', 'none']);
+});
+
 test('friends get a separate browser, and the owner can remove them', async () => {
   forget(); send('invite', { name: 'Ana' });
   const { token } = await until((m) => m.t === 'invited');
@@ -326,6 +339,41 @@ test('the owner can replace their token, and a guest cannot', async () => {
   const { list } = await until((m) => m.t === 'people');
   send('uninvite', { person: list.find((p) => p.name === 'Kim').id });
   await until((m) => m.t === 'people' && !m.list.some((p) => p.name === 'Kim'));
+});
+
+test('only safe settings are taken from a VPN file', () => {
+  const key = `${'A'.repeat(43)}=`;
+  const good = `[Interface]\nPrivateKey = ${key}\nAddress = 10.2.0.2/32\nDNS = 10.2.0.1\nPostUp = rm -rf /\n[Peer] # one\nPublicKey = ${key}\nAllowedIPs = 0.0.0.0/0, ::/0\nEndpoint = 192.0.2.5:51820\nTunnelDomains = x\n`;
+  const clean = readWireGuard(good);
+  assert.match(clean, /Endpoint = 192\.0\.2\.5:51820/);
+  assert.doesNotMatch(clean, /PostUp|TunnelDomains/);
+  for (const [from, to, why] of [
+    ['DNS = 10.2.0.1', '', /DNS/], ['0.0.0.0/0, ', '', /part of the internet/], [`PrivateKey = ${key}`, 'PrivateKey = $HOME', /private key/],
+    ['192.0.2.5:51820', '$(id):1', /server address/], ['[Peer]', '[Socks5]', /\[Peer\]/], ['10.2.0.2/32', 'nope', /address/],
+  ]) assert.throws(() => readWireGuard(good.replace(from, to)), why);
+  assert.throws(() => readWireGuard('hello'), /not a WireGuard file/);
+});
+
+test('small downloads only use the connection they are given', async () => {
+  const { port } = site.address();
+  const asked = [];
+  // 192.0.2.1 does not exist, so this only works through the given connection.
+  const text = await fetchText('http://192.0.2.1/two', async (host, p) => { asked.push([host, p]); return net.connect(port, '127.0.0.1'); }, 2000);
+  assert.match(text, /Page two/);
+  assert.deepEqual(asked, [['192.0.2.1', 80]]);
+  await assert.rejects(fetchText(`${base}/two`, () => Promise.reject(new Error('vpn')), 2000), /vpn/);
+});
+
+test('with the VPN on but not connected, nothing goes around it', async () => {
+  const vpn = Object.assign(new EventEmitter(), { enabled: false, status: { state: 'error' }, connect: () => Promise.reject(new Error('down')) });
+  const guard = await startGuard(vpn);
+  try {
+    vpn.enabled = true;
+    for (const host of ['example.com', '1.1.1.1']) await assert.rejects(guard.connect(host, 80), /down/);
+    await assert.rejects(guard.connect('192.168.1.1', 80), /private/);
+    const text = await new Promise((resolve) => http.get({ host: '127.0.0.1', port: guard.address.split(':')[1], path: 'http://example.com/' }, (r) => { let t = ''; r.on('data', (d) => { t += d; }).on('end', () => resolve(t)); }));
+    assert.match(text, /VPN is not connected/);
+  } finally { guard.stop(); }
 });
 
 test('the manager API needs the owner’s token and shows who is on', async () => {

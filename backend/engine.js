@@ -5,7 +5,7 @@
 import { spawn, execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, rmSync } from 'node:fs';
+import { readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 import path from 'node:path';
 import puppeteer from 'puppeteer-core';
@@ -69,6 +69,7 @@ export class Engine extends EventEmitter {
     mkdirSync(this.profile, { recursive: true });
     mkdirSync(this.downloads, { recursive: true });
     if (this.audio) await this.createSink();
+    this.blockTrackingCookies();
 
     const args = [
       '--no-first-run', '--no-default-browser-check',
@@ -153,6 +154,16 @@ export class Engine extends EventEmitter {
     this.tabs.clear();
     if (this.sinkModule) await run('pactl', ['unload-module', this.sinkModule], this.env).catch(() => {});
     if (this.kind === 'onion') this.eraseFiles();
+  }
+
+  /** Stops advertisers from using cookies to follow people from one website to another. */
+  blockTrackingCookies() {
+    const file = path.join(this.profile, 'Default', 'Preferences');
+    let prefs = {};
+    try { prefs = JSON.parse(readFileSync(file, 'utf8')); } catch { /* a new profile */ }
+    prefs.profile = { ...prefs.profile, cookie_controls_mode: 1, block_third_party_cookies: true };
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(prefs));
   }
 
   /** Deletes cookies, cache, logins and downloads. Only call when stopped. */

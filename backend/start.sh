@@ -13,7 +13,8 @@ install_missing() {
     sudo apt-get install -y --no-install-recommends chromium chromium-sandbox xvfb pulseaudio pulseaudio-utils tor \
       fonts-liberation fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji || return 1
   fi
-  [ -d node_modules/ws ] && [ -d node_modules/puppeteer-core ] || npm ci --omit=dev
+  [ -d node_modules/ws ] && [ -d node_modules/puppeteer-core ] || npm ci --omit=dev || return 1
+  [ -x bin/wireproxy ] || node get-vpn.js || echo "The VPN program could not be installed. Everything else still works."
 }
 
 if ! running; then

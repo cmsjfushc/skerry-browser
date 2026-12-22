@@ -9,6 +9,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app/backend
 COPY backend/package.json backend/package-lock.json ./
 RUN npm ci --omit=dev
+COPY backend/get-vpn.js ./
+RUN node get-vpn.js
 COPY backend/*.js ./
 COPY index.html style.css script.js /app/
 COPY assets /app/assets

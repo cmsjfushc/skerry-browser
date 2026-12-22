@@ -19,6 +19,7 @@ import { WebSocketServer } from 'ws';
 import { startGuard } from './guard.js';
 import { OWNER, People } from './people.js';
 import { createSession } from './session.js';
+import { Vpn } from './vpn.js';
 
 export { checkUrl } from './guard.js';
 
@@ -74,10 +75,13 @@ export async function createSkerry(config, hooks = {}) {
   const people = new People(config.dataDir, token);
   // Skipped only if you allow private addresses or bring your own proxy.
   const ownProxy = config.extraArgs.some((a) => a.startsWith('--proxy-server'));
-  const guard = config.allowPrivateNetwork || ownProxy ? null : await startGuard();
+  const vpn = config.allowPrivateNetwork || ownProxy ? null : new Vpn({ dataDir: config.dataDir, log, ...hooks.vpn });
+  const guard = vpn && await startGuard(vpn);
   const tickets = new Map();       // one-time links for downloads and uploads
   const sessions = new Map();      // person id -> that person's own browser
   let torPort = 9052;
+  vpn?.on('change', () => { for (const session of sessions.values()) session.send(vpn.describe()); });
+  if (vpn?.enabled) vpn.start();
 
   function newTicket(data) {
     const id = randomBytes(24).toString('base64url');
@@ -90,7 +94,7 @@ export async function createSkerry(config, hooks = {}) {
   function sessionOf(person) {
     if (!sessions.has(person.id)) {
       sessions.set(person.id, createSession({
-        dataDir: folderOf(person), torPort: torPort++, config, hooks, guard: guard?.address || '', newTicket, log,
+        dataDir: folderOf(person), torPort: torPort++, config, hooks, guard: guard?.address || '', connect: guard?.connect, vpn, newTicket, log,
       }));
     }
     return sessions.get(person.id);
@@ -110,6 +114,15 @@ export async function createSkerry(config, hooks = {}) {
   const listPeople = () => ({ t: 'people', list: people.guests.map(({ id, name }) => ({ id, name, online: !!sessions.get(id)?.connected })) });
   const ownerOnly = {
     people: () => listPeople(),
+    vpn({ file, on: wanted, forget }) {
+      if (!vpn) throw new Error('The VPN cannot be combined with ALLOW_PRIVATE_NETWORK or your own proxy.');
+      if (forget) vpn.forget();
+      else {
+        if (file) vpn.save(file);
+        if (wanted === false) vpn.turnOff(); else vpn.turnOn();
+      }
+      return [];
+    },
     renewToken() {
       if (config.token) throw new Error('This token is set by Skerry Manager or the ACCESS_TOKEN setting. Change it there.');
       const next = randomBytes(24).toString('base64url');
@@ -292,6 +305,7 @@ export async function createSkerry(config, hooks = {}) {
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(config.port, config.host, resolve); });
   } catch (e) {
     await sessionOf(OWNER).close();
+    vpn?.halt();
     guard?.stop();
     throw e.code === 'EADDRINUSE' ? new Error(`port ${config.port} is already in use. Skerry is probably already running.`) : e;
   }
@@ -304,7 +318,8 @@ export async function createSkerry(config, hooks = {}) {
       server.close();
       server.closeAllConnections();
       await Promise.all([...sessions.values()].map((x) => x.close()));
-      guard?.stop();
+      vpn?.halt();
+    guard?.stop();
     },
   };
 }

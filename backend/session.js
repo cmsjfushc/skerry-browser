@@ -9,6 +9,7 @@ import { Away } from './away.js';
 import { Engine } from './engine.js';
 import { checkUrl } from './guard.js';
 import { Tor } from './tor.js';
+import { fetchText } from './vpn.js';
 
 /**
  * @param {object} o
@@ -17,10 +18,12 @@ import { Tor } from './tor.js';
  * @param {object} o.config
  * @param {object} o.hooks      only used by the automated tests
  * @param {string} o.guard      address of the proxy in guard.js, or empty
+ * @param {Function} [o.connect]  how to reach websites, so that suggestions use the VPN too
+ * @param {object} [o.vpn]
  * @param {(data:object)=>string} o.newTicket
  * @param {(m:string)=>void} o.log
  */
-export function createSession({ dataDir, torPort, config, hooks, guard, newTicket, log }) {
+export function createSession({ dataDir, torPort, config, hooks, guard, connect, vpn, newTicket, log }) {
   mkdirSync(dataDir, { recursive: true });
   let client = null;               // the one connected frontend
   let idleTimer = null;
@@ -212,7 +215,7 @@ export function createSession({ dataDir, torPort, config, hooks, guard, newTicke
     async selection({ id, ask }) { send({ t: 'selection', ask, text: await engineFor(id)?.selection(id) || '' }); },
     async inspect({ id, ask, x, y }) { send({ t: 'inspected', ask, info: await engineFor(id)?.inspect(id, num(x, 0, 8000), num(y, 0, 8000)) || null }); },
     async find({ id, text, backwards }) { send({ t: 'found', found: await engineFor(id)?.find(id, String(text).slice(0, 200), !!backwards) || false }); },
-    async suggest({ ask, engine, text }) { send({ t: 'suggestions', ask, list: await suggest(engine, String(text).slice(0, 200)) }); },
+    async suggest({ ask, engine, text }) { send({ t: 'suggestions', ask, list: await suggest(engine, String(text).slice(0, 200), connect) }); },
 
     onion: ({ on: wanted }) => { queueOnion(() => (wanted ? onionOn() : onionOff())); },
     newIdentity: () => { queueOnion(async () => { await onionOff(); await onionOn(); }); },
@@ -295,6 +298,7 @@ export function createSession({ dataDir, torPort, config, hooks, guard, newTicke
   }
 
   return {
+    send,
     get running() { return !!desktopJob; },
     get connected() { return !!client; },
     get browsing() { return !!(engines.regular || engines.onion); },
@@ -313,7 +317,7 @@ export function createSession({ dataDir, torPort, config, hooks, guard, newTicke
       if (client !== ws) return;
       const tabs = Object.values(engines).flatMap((e) => (e ? [...e.tabs.values()].map((t) => e.describe(t)) : []));
       const files = Object.values(engines).flatMap((e) => (e ? [...e.files.values()] : []));
-      send({ t: 'welcome', tabs, files, onion, autoClear: away.minutes, cleared, ...extra });
+      send({ t: 'welcome', tabs, files, onion, vpn: vpn?.describe(), autoClear: away.minutes, cleared, ...extra });
     },
 
     detach(ws) {
@@ -344,7 +348,7 @@ export function createSession({ dataDir, torPort, config, hooks, guard, newTicke
   };
 }
 
-async function suggest(engine, text) {
+async function suggest(engine, text, connect) {
   const q = encodeURIComponent(text);
   const url = {
     google: `https://suggestqueries.google.com/complete/search?client=firefox&q=${q}`,
@@ -353,8 +357,7 @@ async function suggest(engine, text) {
   }[engine];
   if (!url || !text.trim()) return [];
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(2500) });
-    const data = await r.json();
+    const data = JSON.parse(await fetchText(url, connect, 2500));
     return (Array.isArray(data?.[1]) ? data[1] : []).filter((s) => typeof s === 'string').slice(0, 6);
   } catch { return []; }
 }

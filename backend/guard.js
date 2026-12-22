@@ -4,6 +4,7 @@
 // link or redirect anywhere and a domain name can point at a private address. So regular
 // Chromium goes through the small proxy below, which looks up every name itself and only
 // connects to public addresses. It listens on this computer only and logs nothing.
+// When the VPN (vpn.js) is switched on, every connection goes through it or fails.
 
 import dns from 'node:dns/promises';
 import http from 'node:http';
@@ -65,13 +66,27 @@ async function connectPublic(host, port) {
   throw problem;
 }
 
-export async function startGuard() {
+export async function startGuard(vpn = null) {
   const open = new Set();
+  const connect = async (host, port) => {
+    if (!vpn?.enabled) return connectPublic(host, port);
+    if (isPrivateHost(host.toLowerCase().replace(/\.$/, ''))) throw new Error('private');
+    return vpn.connect(host, port);
+  };
+  const drop = () => { for (const s of open) s.destroy(); };
+  vpn?.on('switch', drop);
+  /** Refuses a connection that was started just before the VPN was switched. */
+  const connectNow = async (host, port) => {
+    const before = vpn?.enabled;
+    const socket = await connect(host, port);
+    if (vpn?.enabled !== before) { socket.destroy(); throw new Error('switched'); }
+    return socket;
+  };
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url);
       if (url.protocol !== 'http:') throw new Error('protocol');
-      const socket = await connectPublic(url.hostname, Number(url.port) || 80);
+      const socket = await connectNow(url.hostname, Number(url.port) || 80);
       open.add(socket);
       socket.once('close', () => open.delete(socket));
       const headers = { ...req.headers, connection: 'close' };
@@ -85,7 +100,7 @@ export async function startGuard() {
       req.pipe(upstream);
     } catch {
       if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Skerry could not reach this address, or it is inside the engine’s own network.');
+      res.end(vpn?.enabled && vpn.status.state !== 'on' ? 'The VPN is not connected, so Skerry blocked this page to keep your address hidden.' : 'Skerry could not reach this address, or it is inside the engine’s own network.');
     }
   });
   server.on('connect', async (req, client, head) => {
@@ -94,7 +109,7 @@ export async function startGuard() {
     client.once('close', () => open.delete(client));
     try {
       const { hostname, port } = new URL(`http://${req.url}`);
-      const upstream = await connectPublic(hostname, Number(port) || (/:80$/.test(req.url) ? 80 : 443));
+      const upstream = await connectNow(hostname, Number(port) || (/:80$/.test(req.url) ? 80 : 443));
       open.add(upstream);
       upstream.once('close', () => { open.delete(upstream); client.destroy(); });
       upstream.on('error', () => client.destroy());
@@ -110,6 +125,7 @@ export async function startGuard() {
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
   return {
     address: `127.0.0.1:${server.address().port}`,
+    connect: connectNow,
     stop() { server.close(); server.closeAllConnections(); for (const s of open) s.destroy(); },
   };
 }

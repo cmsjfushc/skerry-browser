@@ -179,6 +179,7 @@ const engine = {
     socket.onmessage = (e) => (typeof e.data === 'string' ? receive(JSON.parse(e.data)) : receiveBinary(e.data));
     socket.onclose = (e) => {
       this.onion = { state: 'off' };
+      this.vpn = null;
       if (e.code === 4003) return this.setState('denied');
       if (e.code === 4000) return this.setState('elsewhere');
       if (e.code === 4008) return this.setState('full');
@@ -220,6 +221,7 @@ function receive(m) {
       engine.state = 'ready';
       engine.owner = m.owner;
       engine.canRenew = m.canRenew;
+      engine.vpn = m.vpn || null;
       if (m.cleared) clearLocal();
       syncAutoClear(m.autoClear);
       engine.send('people');
@@ -257,6 +259,7 @@ function receive(m) {
       break;
     case 'people': engine.people = m.list; drawPeople(); break;
     case 'cleared': clearLocal(); break;
+    case 'vpn': vpnChanged(m); break;
     case 'renewed': tokenRenewed(m.token); break;
     case 'invited': showInvite(m.name, m.token); break;
     case 'wiped': engine.files.clear(); if (currentTab()?.view === 'downloads') renderPage(); toast('Cookies, cache and site logins were deleted from the engine.'); break;
@@ -741,6 +744,8 @@ function renderNotice(tab) {
     content = ['warn', 'The engine refused the access token.', h('button', { className: 'small', onclick: connectDialog }, 'Enter token')];
   } else if (engine.state === 'lost') {
     content = ['engine', 'Lost the connection to your engine. Trying again…', h('button', { className: 'small', onclick: () => engine.disconnect() }, 'Work without it')];
+  } else if (engine.ready && tab.mode !== 'onion' && tab.view === 'web' && ['starting', 'error'].includes(engine.vpn?.state)) {
+    content = ['warn', engine.vpn.state === 'starting' ? 'The VPN is connecting. Pages load once it is ready.' : 'The VPN is not connected, so pages are blocked to hide your address.', h('button', { className: 'small', onclick: () => openPage('settings') }, 'VPN settings')];
   } else if (tab.view === 'web' && tab.frame) {
     content = ['info', 'Embedded page. If it stays blank, the site does not allow embedding.', h('button', { className: 'small', onclick: () => openOutside(tab.url) }, 'Open outside')];
   }
@@ -828,6 +833,7 @@ const PAGES = {
       engine.ready && engine.owner && group('Access token', 'Your token is the password for your engine. Get a new one if somebody may have seen it.',
         h('div', { className: 'row' }, h('div', {}, 'New token', h('small', {}, engine.canRenew ? 'The old one stops working straight away.' : 'This engine gets its token from Skerry Manager. Use New token there.')),
           h('button', { className: 'btn main', disabled: !engine.canRenew, onclick: renewToken }, 'Get new token'))),
+      engine.ready && engine.vpn && group('VPN', 'Hides the address of the computer running your engine from websites, for you and your friends. If the VPN stops, pages stop loading instead of going around it.', h('div', { id: 'vpn' }, vpnRows())),
       engine.ready && engine.owner && group('Friends', 'Everyone you invite gets a separate browser with their own tabs, logins and downloads. They cannot see yours.',
         h('div', { id: 'people' }, peopleRows()),
         h('div', { className: 'row' }, h('div', {}, 'Invite someone', h('small', {}, 'Makes a private link for one person.')), h('button', { className: 'btn main', onclick: invite }, 'Invite'))),
@@ -848,8 +854,10 @@ const PAGES = {
           h('button', { className: 'btn danger', disabled: !engine.ready, onclick: clearCookies }, 'Clear cookies')),
         h('div', { className: 'row' }, h('div', {}, 'Reset Skerry', h('small', {}, 'Deletes all settings, bookmarks and history saved here.')), h('button', { className: 'btn danger', onclick: resetAll }, 'Reset'))),
       group('What Skerry cannot protect you from', '', h('ul', { className: 'soft' },
-        h('li', {}, 'Private tabs hide activity on this device. They do not hide it from websites, your employer or school, your internet provider, or whoever runs your engine.'),
-        h('li', {}, 'With an engine, websites see the engine’s IP address instead of yours. If the engine runs on your own computer, that is your own address.'),
+        h('li', {}, 'Private tabs hide activity on this device. They do not hide it from websites you visit, or from whoever runs your engine.'),
+        h('li', {}, 'Someone who manages your device, such as a school or employer, can see its screen. Nothing inside Skerry can change that.'),
+        h('li', {}, 'With an engine, websites see the engine’s IP address instead of yours. If the engine runs on your own computer, that is your own address, unless the VPN above is connected. Then the VPN company can see which sites are visited, instead of your internet provider.'),
+        h('li', {}, 'Cookies that follow you between websites are blocked. A site you sign in to still knows it is you, and sites can still try to recognise a browser in other ways.'),
         h('li', {}, 'Onion Mode sends traffic through Tor, but it is not Tor Browser. Sites can recognise its unusual fingerprint. If your safety depends on anonymity, use Tor Browser.'))));
   },
 
@@ -1604,6 +1612,60 @@ async function tokenRenewed(token) {
     h('p', { className: 'soft' }, 'To use Skerry on another device of yours, copy a sign-in link and open it there. It works like a password, so never send it to anyone.'),
     h('button', { type: 'button', className: 'btn', onclick: copy }, 'Copy link for my other device'),
   ], [['Done', true, 'main']]);
+}
+
+// ---------- VPN ----------
+
+const vpnText = (v) => ({
+  off: ['Off', 'Websites see the address of the computer running your engine.'],
+  starting: ['Connecting…', 'Pages are blocked until it is ready.'],
+  on: ['Connected', `Websites see ${v.ip}.${v.compared ? ' Checked: this is not your engine’s own address.' : ' Skerry could not compare it with your engine’s own address.'}`],
+  error: ['Not connected', v.message],
+}[v.state]);
+
+function vpnRows() {
+  const v = engine.vpn;
+  if (!v) return [];
+  const [title, detail] = vpnText(v);
+  const on = v.state !== 'off';
+  return [
+    h('div', { className: 'row' }, h('div', {}, title, h('small', {}, detail)),
+      engine.owner && (v.saved ? h('button', { className: `btn ${on ? 'danger' : 'main'}`, onclick: on ? vpnOff : () => engine.send('vpn', { on: true }) }, on ? 'Turn off' : 'Turn on')
+        : h('button', { className: 'btn main', onclick: vpnSetup }, 'Set up'))),
+    engine.owner && v.saved && h('div', { className: 'row' }, h('div', {}, 'VPN file', h('small', {}, 'Saved on your engine')),
+      h('div', { className: 'btns' }, h('button', { className: 'btn', onclick: vpnSetup }, 'Replace'), h('button', { className: 'btn danger', onclick: vpnForget }, 'Remove'))),
+  ].filter(Boolean);
+}
+
+function vpnChanged(next) {
+  const before = engine.vpn?.state;
+  engine.vpn = next;
+  $('#vpn')?.replaceChildren(...vpnRows());
+  renderNotice(currentTab());
+  if (next.state === 'on' && before !== 'on') toast('VPN connected');
+  if (next.state === 'error' && before === 'on') toast('The VPN stopped. Pages are blocked.');
+}
+
+async function vpnOff() {
+  if (await confirmBox('Turn off the VPN?', 'Websites will see the address of the computer running your engine again. Open pages lose their connection for a moment.', 'Turn off')) engine.send('vpn', { on: false });
+}
+async function vpnForget() {
+  if (await confirmBox('Remove the VPN?', 'This turns the VPN off and deletes its file from your engine. Websites will see your engine’s address again.', 'Remove')) engine.send('vpn', { forget: true });
+}
+async function vpnSetup() {
+  const file = h('input', { type: 'file', className: 'field', 'aria-label': 'VPN file' });
+  const text = h('textarea', { className: 'field', rows: 4, placeholder: '[Interface]…', spellcheck: false, autocapitalize: 'off', autocomplete: 'off', 'aria-label': 'Or paste its text' });
+  const site = h('button', { type: 'button', className: 'btn', onclick: () => openOutside('https://account.protonvpn.com/downloads') }, 'Open Proton VPN');
+  const ok = await modal('Set up the VPN', [
+    h('p', {}, 'You need a WireGuard file from a VPN company. Proton VPN has a free plan: sign in there, open Downloads, then WireGuard configuration. Choose Linux, make the file and download it.'), site,
+    h('label', {}, 'Choose the file', file), h('label', {}, 'Or paste its text', text),
+    h('p', { className: 'soft' }, 'The file works like a password, so do not share it. The VPN company can see which sites are visited. Onion Mode uses Tor instead of the VPN.'),
+  ], [['Cancel', null], ['Connect', true, 'main']]);
+  if (!ok) return;
+  const chosen = file.files[0];
+  if (chosen && chosen.size > 20_000) return toast('That is not a WireGuard file.');
+  const config = chosen ? await chosen.text() : text.value;
+  if (config.trim()) engine.send('vpn', { file: config, on: true });
 }
 
 // ---------- friends (only the owner of the engine sees this) ----------

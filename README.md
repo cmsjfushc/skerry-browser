@@ -215,12 +215,28 @@ The Onion new-tab page has its own shortcuts: **Onion list**, **Ahmia** and **On
 - Your connection *to* the engine is not through Tor. The engine's host sees your IP address. The sites you visit do not.
 - Signing in to an account tells that site who you are.
 
+## VPN
+
+**Settings → VPN** sends all regular and private browsing on the engine through a VPN, for you and your friends, so websites see the VPN's address. This matters most when the engine runs at home. In a codespace, websites already see GitHub's address.
+
+1. Get a WireGuard file from a VPN company. [Proton VPN](https://protonvpn.com/support/wireguard-configurations/) offers one on its free plan.
+2. In Skerry open **Settings → VPN → Set up**, choose the file and press **Connect**.
+3. Wait for **Connected**. Skerry shows it only after a website, asked through the tunnel, reports a different address from your engine's own.
+
+If the VPN stops, pages stop loading. They never go around it, also after a restart. Website names are looked up inside the tunnel. To compare addresses, Skerry asks check.torproject.org (or api.ipify.org) once through the VPN and once without it.
+
+- The VPN company can see which sites are visited, and your own address.
+- Onion Mode uses Tor, not the VPN.
+- It covers Skerry only, not the rest of the computer, and not pages you open outside Skerry.
+- The tunnel is [wireproxy](https://github.com/windtf/wireproxy) (ISC licence), downloaded during setup.
+
 ## Privacy
 
 - No accounts, analytics, ads or trackers. Settings, bookmarks and history stay in your browser's storage.
 - The engine does not log or store visitors' IP addresses and never passes them to websites.
 - **Clear everything when I am away** (Settings, off at first) deletes your history, open tabs, site logins and downloads once Skerry has been closed or in the background for the time you choose. The engine clears its part on time, or when it next starts. Each device clears its own history when Skerry is next opened there.
 - **Get new token** (Settings) replaces your access token without the terminal. If Skerry Manager runs your engine, use **New token** there.
+- The engine blocks third-party cookies, which advertisers use to follow people between websites. A few embedded sign-ins may need the site opened directly.
 - With an engine on another computer, sites see its address. On your own computer, they see yours, as usual.
 - With an engine connected, search suggestions send what you type in regular tabs to your search engine. Turn this off in Settings.
 - All your `YOUR-NAME.github.io` projects share one storage area. Do not publish code you do not trust under the same account.
