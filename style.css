@@ -128,6 +128,12 @@ a { color: var(--accent); }
 #screen { background: #fff; overflow: hidden; }
 #canvas { display: block; width: 100%; height: 100%; touch-action: none; user-select: none; -webkit-touch-callout: none; }
 #keys { position: absolute; top: 40%; left: 40%; width: 1px; height: 1px; padding: 0; border: 0; opacity: .01; resize: none; font-size: 16px; caret-color: transparent; outline: none; pointer-events: none; }
+#pad { position: absolute; inset: 0; pointer-events: none; user-select: none; -webkit-user-select: none; }
+#pad button { pointer-events: auto; touch-action: none; min-width: 54px; height: 54px; padding: 0 12px; border-radius: 16px; background: rgb(15 27 30 / .55); color: #fff; font-weight: 600; border: 1px solid rgb(255 255 255 / .35); -webkit-touch-callout: none; }
+#pad button:active { background: rgb(15 27 30 / .85); }
+.pad-top { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; gap: 8px; } #pad .pad-top button { height: 40px; } .pad-top button:first-child { margin-right: auto; }
+.pad-move { position: absolute; left: 14px; bottom: 16px; display: grid; grid-template-columns: repeat(3, 54px); gap: 6px; } .pad-KeyW { grid-column: 2; } .pad-KeyA { grid-column: 1; }
+.pad-act { position: absolute; right: 14px; bottom: 16px; display: grid; gap: 6px; }
 #waiting { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 12px; background: var(--bar); color: var(--soft); text-align: center; padding: 24px; }
 #waiting .spinner { width: 28px; height: 28px; border-width: 3px; }
 #notice { display: flex; align-items: center; gap: 10px; padding: 7px 14px; font-size: 13px; background: var(--field); border-bottom: 1px solid var(--line); }

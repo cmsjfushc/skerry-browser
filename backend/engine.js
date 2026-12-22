@@ -90,6 +90,9 @@ export class Engine extends EventEmitter {
         '--incognito', '--lang=en-US',
       );
     } else {
+      // 3D pages and games. Drawn by the processor, so no graphics card is needed.
+      // Left off in Onion Mode, where it would make the browser easier to recognise.
+      args.push('--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader');
       if (this.guard) {
         args.push(`--proxy-server=http://${this.guard}`, '--proxy-bypass-list=<-loopback>', '--disable-quic',
           '--force-webrtc-ip-handling-policy=disable_non_proxied_udp');
@@ -249,10 +252,12 @@ export class Engine extends EventEmitter {
     this.tabs.set(id, tab);
 
     await page.exposeFunction('__skerrySelect', (data) => this.ask(tab, 'select', data)).catch(() => {});
+    await page.exposeFunction('__skerryLock', (on) => this.setLocked(tab, on === true)).catch(() => {});
     await page.evaluateOnNewDocument(pageScript);
     if (this.kind === 'onion') await page.evaluateOnNewDocument(noWebRTC);
     page.evaluate(pageScript).catch(() => {});
 
+    page.on('framenavigated', (f) => { if (f === page.mainFrame()) this.setLocked(tab, false); });
     page.on('close', () => {
       if (!this.tabs.delete(id)) return;
       if (this.activeId === id) this.activeId = null;
@@ -426,9 +431,32 @@ export class Engine extends EventEmitter {
     this.tabs.get(id)?.cdp.send(method, params).catch(() => {});
   }
 
+  setLocked(tab, on) {
+    if (!!tab.locked === on) return;
+    tab.locked = on;
+    this.emit('lock', { id: tab.id, on });
+  }
+
+  /** Lets go of the mouse that a page has taken control of. */
+  unlock(id) {
+    const tab = this.tabs.get(id);
+    if (!tab?.locked) return;
+    for (const f of tab.page.frames()) f.evaluate(() => { if (document.pointerLockElement) document.exitPointerLock(); }).catch(() => {});
+  }
+
+  /** Where the mouse is now. A page that controls the mouse gets movements instead of positions. */
+  mouseAt(id, x, y, dx, dy) {
+    const tab = this.tabs.get(id);
+    if (!tab?.locked) return Object.assign(tab.mouse ??= {}, { x, y });
+    tab.mouse ??= { x, y };
+    tab.mouse.x += dx;
+    tab.mouse.y += dy;
+    return tab.mouse;
+  }
+
   async cursorAt(id, x, y) {
     const tab = this.tabs.get(id);
-    if (!tab || tab.cursorBusy) return null;
+    if (!tab || tab.locked || tab.cursorBusy) return null;
     tab.cursorBusy = true;
     try {
       return await tab.page.evaluate((px, py) => {

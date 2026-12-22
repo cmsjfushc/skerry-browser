@@ -176,6 +176,15 @@ Set these as environment variables, or in a `.env` file next to `docker-compose.
 
 ---
 
+## 3D pages and games
+
+Web games run on the engine, for example the free official [Minecraft Classic](https://classic.minecraft.net). When a game takes control of the mouse:
+
+- **On a computer:** your mouse is captured. Press **Esc** to get it back.
+- **On a phone:** buttons appear. Drag to look, tap to click, hold to dig. Turn the phone sideways. **Leave** gives control back.
+
+3D is drawn by the engine's processor, not a graphics card, so expect a low frame rate in bigger games. If it is slow, choose **Settings > Picture quality > Low** and make the window smaller. 3D is off in Onion Mode, because it would make you easier to recognise.
+
 ## Onion Mode
 
 Press **Onion off** in the toolbar and turn on the switch. Skerry then:

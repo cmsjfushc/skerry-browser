@@ -31,6 +31,9 @@ export function pageScript() {
     if (select) openSelect(e, select);
   }, true);
 
+  // Games take control of the mouse. The frontend then has to do the same on its side.
+  document.addEventListener('pointerlockchange', () => window.__skerryLock?.(!!document.pointerLockElement));
+
   // The native right-click menu would also be invisible. The frontend has its own.
   addEventListener('contextmenu', (e) => e.preventDefault(), true);
 }

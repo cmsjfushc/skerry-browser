@@ -257,6 +257,7 @@ function receive(m) {
     case 'ticket': h('a', { href: engine.url + m.path, download: '' }).click(); break;
     case 'question': askUser(m.q); break;
     case 'uploadTicket': uploads.get(m.question)?.(m.path); uploads.delete(m.question); break;
+    case 'lock': game.locked(m.id, m.on); break;
     case 'cursor': if (m.id === currentTab()?.id) $('#canvas').style.cursor = m.cursor; break;
     case 'selection': engine.reply(m.ask, m.text); break;
     case 'inspected': engine.reply(m.ask, m.info); break;
@@ -659,6 +660,7 @@ function makeTab({ id }) {
 
 function renderToolbar() {
   const tab = currentTab();
+  game.check();
   if (!tab) return;
   const web = tab.view === 'web';
   const address = $('#address');
@@ -1111,10 +1113,108 @@ function pointOf(e) {
 }
 const sendMouse = (kind, e, extra = {}) => engine.send('mouse', { id: currentTab().id, kind, ...pointOf(e), button: e.button, buttons: e.buttons, mods: modifiers(e), ...extra });
 
+// Games take control of the mouse: they want movements, not positions. On a computer this
+// screen's own mouse is captured too. A phone gets buttons, and dragging looks around.
+const game = {
+  id: null, held: new Set(), dx: 0, dy: 0, mouse: 0, touch: null,
+  get on() { return this.id !== null; },
+
+  locked(id, on) {
+    if (on === (this.id === id)) return;
+    if (!on) return this.end();
+    if (id !== currentTab()?.id) return engine.send('unlock', { id });
+    this.id = id;
+    if (matchMedia('(pointer: coarse)').matches) $('#pad').hidden = false;
+    else { this.capture(); toast('The game controls your mouse. Press Esc to get it back.'); }
+  },
+  capture() { Promise.resolve(canvas.requestPointerLock?.()).catch(() => toast('Click the game to control it.')); },
+  /** Gives the mouse back and lets go of every key. */
+  leave() { if (this.on) { engine.send('unlock', { id: this.id }); this.end(); } },
+  end() {
+    for (const key of [...this.held]) this.key(key, false);
+    if (this.mouse) this.button(0, false, 0);
+    this.id = this.touch = null;
+    this.dx = this.dy = 0;
+    $('#pad').hidden = true;
+    if (document.pointerLockElement) document.exitPointerLock();
+  },
+  /** Called whenever the tab on screen may have changed. */
+  check() { if (this.on && (currentTab()?.id !== this.id || currentTab().view !== 'web' || !engine.ready)) this.leave(); },
+
+  look(dx, dy) {
+    if (!this.dx && !this.dy) requestAnimationFrame(() => {
+      if (this.on && (this.dx || this.dy)) engine.send('mouse', { id: this.id, kind: 'move', dx: this.dx, dy: this.dy, buttons: this.mouse, mods: 0 });
+      this.dx = this.dy = 0;
+    });
+    this.dx += dx; this.dy += dy;
+  },
+  button(button, down, buttons) {
+    this.mouse = buttons;
+    engine.send('mouse', { id: this.id, kind: down ? 'down' : 'up', button, buttons, clicks: 1, mods: 0 });
+  },
+  tap(button) { this.button(button, true, button === 2 ? 2 : 1); setTimeout(() => this.on && this.button(button, false, 0), 60); },
+  key(code, down) {
+    if (down) this.held.add(code); else this.held.delete(code);
+    const [key, vk] = code === 'Space' ? [' ', 32] : code === 'ShiftLeft' ? ['Shift', 16] : code === 'Escape' ? ['Escape', 27] : [code.slice(3).toLowerCase(), code.charCodeAt(3)];
+    engine.send('key', { id: this.id, down, key, code, vk, mods: this.held.has('ShiftLeft') ? 8 : 0 });
+  },
+};
+
+function buildPad() {
+  const hold = (label, code, name) => h('button', {
+    type: 'button', className: `pad-${code}`, 'aria-label': name,
+    onpointerdown: (e) => { e.preventDefault(); e.target.setPointerCapture(e.pointerId); if (game.on) game.key(code, true); },
+    onpointerup: () => game.on && game.key(code, false), onpointercancel: () => game.on && game.key(code, false),
+  }, label);
+  const press = (label, action) => h('button', { type: 'button', onpointerdown: (e) => { e.preventDefault(); if (game.on) action(); } }, label);
+  $('#pad').append(
+    h('div', { className: 'pad-top' }, press('Leave', () => game.leave()), press('Items', () => { game.key('KeyE', true); game.key('KeyE', false); }),
+      press('Next item', () => engine.send('wheel', { id: game.id, dx: 0, dy: 100, mods: 0 }))),
+    h('div', { className: 'pad-move' }, hold('▲', 'KeyW', 'Forward'), hold('◀', 'KeyA', 'Left'), hold('▼', 'KeyS', 'Back'), hold('▶', 'KeyD', 'Right')),
+    h('div', { className: 'pad-act' }, press('Place', () => game.tap(2)), hold('Sneak', 'ShiftLeft', 'Sneak'), hold('Jump', 'Space', 'Jump')));
+  $('#pad').addEventListener('contextmenu', (e) => e.preventDefault());
+}
+buildPad();
+
+document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && $('#pad').hidden) game.leave(); });
+document.addEventListener('mousemove', (e) => { if (game.on && document.pointerLockElement) game.look(e.movementX, e.movementY); });
+
+/** Handles touches and clicks while a game has the mouse. Returns true if it did. */
+function gamePointer(e) {
+  if (!game.on) return false;
+  if (e.pointerType !== 'touch') {
+    if (e.type === 'pointerdown' && !document.pointerLockElement && $('#pad').hidden) { focusScreen(); game.capture(); }
+    else if (e.type === 'pointerdown' && e.button <= 2) { focusScreen(); game.button(e.button, true, e.buttons); }
+    else if (e.type === 'pointerup' && e.button <= 2) game.button(e.button, false, e.buttons);
+    // A second button pressed while one is held arrives as a movement.
+    else if (e.type === 'pointermove' && e.button >= 0 && e.button <= 2) game.button(e.button, !!(e.buttons & [1, 4, 2][e.button]), e.buttons);
+    return true;
+  }
+  const t = game.touch;
+  if (e.type === 'pointerdown' && !t) {
+    canvas.setPointerCapture(e.pointerId);
+    // Tap to click, hold still to keep the button down, drag to look around.
+    game.touch = { id: e.pointerId, x: e.clientX, y: e.clientY, moved: false, hold: setTimeout(() => { if (game.touch && !game.touch.moved) { game.touch.digging = true; game.button(0, true, 1); } }, 300) };
+  } else if (t?.id !== e.pointerId) return true;
+  else if (e.type === 'pointermove') {
+    if (!t.moved && !t.digging && Math.hypot(e.clientX - t.x, e.clientY - t.y) < 8) return true;
+    if (!t.digging) { t.moved = true; clearTimeout(t.hold); }
+    game.look((e.clientX - t.x) * 2, (e.clientY - t.y) * 2);
+    t.x = e.clientX; t.y = e.clientY;
+  } else {
+    clearTimeout(t.hold);
+    if (t.digging) game.button(0, false, 0);
+    else if (!t.moved && e.type === 'pointerup') game.tap(0);
+    game.touch = null;
+  }
+  return true;
+}
+
 let clicks = 1, lastClick = 0, pendingMove = null, touch = null;
 
 canvas.addEventListener('pointerdown', (e) => {
   hidePopover();
+  if (gamePointer(e)) return;
   if (e.pointerType === 'touch') {
     if (!e.isPrimary) return;
     canvas.setPointerCapture(e.pointerId);
@@ -1133,6 +1233,7 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 canvas.addEventListener('mousedown', (e) => e.preventDefault());   // keep keyboard focus on the page
 canvas.addEventListener('pointermove', (e) => {
+  if (gamePointer(e)) return;
   if (touch) {
     const dx = touch.x - e.clientX, dy = touch.y - e.clientY;
     if (!touch.moved && Math.hypot(dx, dy) < 9) return;
@@ -1145,6 +1246,7 @@ canvas.addEventListener('pointermove', (e) => {
   pendingMove = e;
 });
 canvas.addEventListener('pointerup', (e) => {
+  if (gamePointer(e)) return;
   if (touch) {
     clearTimeout(touch.hold);
     if (!touch.moved) for (const kind of ['move', 'down', 'up']) sendMouse(kind, e, { button: 0, buttons: kind === 'down' ? 1 : 0, clicks: 1 });
@@ -1154,8 +1256,10 @@ canvas.addEventListener('pointerup', (e) => {
   if (e.button > 2 || (e.button === 2 && !e.shiftKey)) return;
   sendMouse('up', e, { clicks });
 });
-canvas.addEventListener('pointercancel', () => { clearTimeout(touch?.hold); touch = null; });
-canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!e.shiftKey && e.pointerType !== 'touch') pageMenu(e); });
+canvas.addEventListener('pointercancel', (e) => {
+  if (gamePointer(e)) return;
+  clearTimeout(touch?.hold); touch = null; });
+canvas.addEventListener('contextmenu', (e) => { e.preventDefault(); if (!game.on && !e.shiftKey && e.pointerType !== 'touch') pageMenu(e); });
 
 let wheel = null;
 function addWheel(e, dx, dy) {

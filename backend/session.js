@@ -40,6 +40,7 @@ export function createSession({ dataDir, torPort, config, hooks, guard, newTicke
     engine.on('log', log);
     engine.on('tab', (tab) => send({ t: 'tab', tab }));
     engine.on('opened', (tab) => send({ t: 'opened', tab }));
+    engine.on('lock', (m) => send({ t: 'lock', ...m }));
     engine.on('closed', ({ id }) => send({ t: 'closed', id }));
     engine.on('download', (file) => send({ t: 'download', file }));
     engine.on('question', (q) => {
@@ -165,11 +166,13 @@ export function createSession({ dataDir, torPort, config, hooks, guard, newTicke
     stop: ({ id }) => engineFor(id)?.input(id, 'Page.stopLoading', {}),
     shown: () => { for (const e of Object.values(engines)) e?.frameShown(); },
 
-    mouse({ id, kind, x, y, button, buttons, clicks, mods }) {
+    unlock: ({ id }) => engineFor(id)?.unlock(id),
+
+    mouse({ id, kind, x, y, dx, dy, button, buttons, clicks, mods }) {
       const type = { down: 'mousePressed', up: 'mouseReleased', move: 'mouseMoved' }[kind];
       const engine = engineFor(id);
       if (!type || !engine) return;
-      x = num(x, 0, 8000); y = num(y, 0, 8000);
+      ({ x, y } = engine.mouseAt(id, num(x, 0, 8000), num(y, 0, 8000), num(dx, -5000, 5000), num(dy, -5000, 5000)));
       engine.input(id, 'Input.dispatchMouseEvent', {
         type, x, y, modifiers: num(mods, 0, 15), buttons: num(buttons, 0, 7),
         button: kind === 'move' ? 'none' : BUTTONS[button] || 'left',
@@ -178,8 +181,11 @@ export function createSession({ dataDir, torPort, config, hooks, guard, newTicke
       if (kind === 'move') engine.cursorAt(id, x, y).then((c) => c && send({ t: 'cursor', id, cursor: c }));
     },
     wheel({ id, x, y, dx, dy, mods }) {
-      engineFor(id)?.input(id, 'Input.dispatchMouseEvent', {
-        type: 'mouseWheel', x: num(x, 0, 8000), y: num(y, 0, 8000),
+      const engine = engineFor(id);
+      if (!engine) return;
+      ({ x, y } = engine.mouseAt(id, num(x, 0, 8000), num(y, 0, 8000), 0, 0));
+      engine.input(id, 'Input.dispatchMouseEvent', {
+        type: 'mouseWheel', x, y,
         deltaX: num(dx, -5000, 5000), deltaY: num(dy, -5000, 5000), modifiers: num(mods, 0, 15),
       });
     },
