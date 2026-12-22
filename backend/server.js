@@ -220,6 +220,8 @@ export async function createSkerry(config, hooks = {}) {
         upSeconds: Math.round(process.uptime()), max: config.maxPeople, owner: { online: online(OWNER.id) },
         people: listPeople().list, browsers: [...sessions.values()].filter((x) => x.browsing).length,
         memory: { used: memory - os.freemem(), total: memory },
+        processor: Math.round(100 * os.loadavg()[0] / os.cpus().length),   // percent, over the last minute
+        network: guard?.speed() || null,                                  // typical times in ms, no addresses
       });
     }
     if (req.method !== 'POST' || !['invite', 'uninvite'].includes(action)) return json(res, 404, { error: 'Not found' });

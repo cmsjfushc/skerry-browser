@@ -28,7 +28,7 @@ if running; then
   echo "Skerry is already running."
 else
   mkdir -p data
-  setsid nohup node server.js > data/engine.log 2>&1 < /dev/null &
+  UV_THREADPOOL_SIZE=32 setsid nohup node server.js > data/engine.log 2>&1 < /dev/null &
   for _ in $(seq 20); do sleep 1; running && break; done
   if ! running; then
     echo "Skerry did not start. The reason:"

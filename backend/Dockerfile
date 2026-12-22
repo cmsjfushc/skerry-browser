@@ -17,7 +17,8 @@ COPY assets /app/assets
 
 RUN mkdir /data && chown node:node /data
 USER node
-ENV DATA_DIR=/data PORT=8080
+# Name lookups and files share these threads. The usual 4 let slow lookups hold up everything.
+ENV DATA_DIR=/data PORT=8080 UV_THREADPOOL_SIZE=32
 VOLUME /data
 EXPOSE 8080
 ENTRYPOINT ["tini", "--"]

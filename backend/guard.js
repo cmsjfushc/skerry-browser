@@ -43,38 +43,100 @@ export function checkUrl(input, allowPrivate = false) {
   return url.href;
 }
 
-async function publicAddresses(host) {
-  const name = host.replace(/^\[|\]$/g, '');
-  const found = net.isIP(name) ? [{ address: name }] : await dns.lookup(name, { all: true, verbatim: false });
-  const good = found.filter((a) => !isPrivateAddress(a.address));
-  if (!good.length) throw new Error('private');
-  return good;
+const REMEMBER = 60_000;           // how long a looked-up name is kept, in ms
+const HEAD_START = 300;            // how long one address may take before the next is tried as well
+
+/** Middle value of the latest measurements, in ms. No names or addresses are kept with them. */
+function meter() {
+  const times = [];
+  return {
+    add(ms) { times.push(ms); if (times.length > 50) times.shift(); },
+    get value() { return times.length ? Math.round([...times].sort((a, b) => a - b)[times.length >> 1]) : null; },
+  };
 }
 
-/** Connects to the exact address that was checked, so a second lookup cannot change it. */
-async function connectPublic(host, port) {
-  let problem;
-  for (const { address } of (await publicAddresses(host)).slice(0, 4)) {
-    try {
-      return await new Promise((resolve, reject) => {
-        const socket = net.connect({ host: address, port });
-        const timer = setTimeout(() => socket.destroy(new Error('timeout')), 10_000);
-        socket.once('connect', () => { clearTimeout(timer); socket.setNoDelay(true); resolve(socket); });
-        socket.once('error', (e) => { clearTimeout(timer); reject(e); });
-      });
-    } catch (e) { problem = e; }
+/** Looks up names and connects to public addresses only. */
+export function publicNetwork({ lookup = dns.lookup, dial = (address, port) => net.connect({ host: address, port }), isPrivate = isPrivateAddress } = {}) {
+  const names = new Map();          // name -> { until, found }
+  const speed = { lookup: meter(), connect: meter() };
+
+  // A page can open a hundred connections to a few names. Each is looked up once, also when
+  // they all ask at the same moment. IPv4 comes first: asking for both kinds at once is slow
+  // or fails on many home routers and in Docker, which often has no IPv6 at all.
+  function find(name) {
+    const known = names.get(name);
+    if (known && known.until > Date.now()) return known.found;
+    const began = performance.now();
+    const found = lookup(name, { all: true, family: 4 })
+      .catch(() => lookup(name, { all: true, family: 6 }))
+      .then((list) => { speed.lookup.add(performance.now() - began); return list; });
+    if (names.size > 2000) names.clear();
+    names.set(name, { until: Date.now() + REMEMBER, found });
+    found.catch(() => names.delete(name));
+    return found;
   }
-  throw problem;
+
+  async function publicAddresses(host) {
+    const name = host.replace(/^\[|\]$/g, '').toLowerCase();
+    const found = net.isIP(name) ? [{ address: name }] : await find(name);
+    const good = found.filter((a) => !isPrivate(a.address));
+    if (!good.length) throw new Error('private');
+    return good.slice(0, 4).map((a) => a.address);
+  }
+
+  /** Connects to the exact address that was checked, so a second lookup cannot change it. The
+   * next address gets its chance when one fails or is slow; the first to answer wins. */
+  async function connect(host, port) {
+    const waiting = await publicAddresses(host);
+    const began = performance.now();
+    return new Promise((resolve, reject) => {
+      const trying = new Set();
+      let timer, done = false;
+      const next = () => {
+        clearTimeout(timer);
+        const address = waiting.shift();
+        if (!address) return;
+        const socket = dial(address, port);
+        trying.add(socket);
+        const limit = setTimeout(() => socket.destroy(new Error('timeout')), 10_000);
+        socket.once('connect', () => {
+          clearTimeout(limit);
+          if (done) return socket.destroy();
+          done = true;
+          clearTimeout(timer);
+          trying.delete(socket);
+          for (const other of trying) other.destroy();
+          socket.setNoDelay(true);
+          speed.connect.add(performance.now() - began);
+          resolve(socket);
+        });
+        socket.on('error', (e) => {
+          clearTimeout(limit);
+          trying.delete(socket);
+          if (done) return;
+          if (waiting.length) next(); else if (!trying.size) { done = true; reject(e); }
+        });
+        socket.once('close', () => clearTimeout(limit));
+        if (waiting.length) timer = setTimeout(next, HEAD_START);
+      };
+      next();
+    });
+  }
+  return { connect, measured: (ms) => speed.connect.add(ms), speed: () => ({ lookup: speed.lookup.value, connect: speed.connect.value }) };
 }
 
 export async function startGuard(vpn = null, blockList = null) {
   const open = new Set();
+  const network = publicNetwork();
   const connect = async (name, port) => {
     if (blockList?.has(name)) throw new Error('blocked');
     const host = blockList?.route(name) ?? name;
-    if (!vpn?.enabled) return connectPublic(host, port);
+    if (!vpn?.enabled) return network.connect(host, port);
     if (isPrivateHost(host.toLowerCase().replace(/\.$/, ''))) throw new Error('private');
-    return vpn.connect(host, port);
+    const began = performance.now();
+    const socket = await vpn.connect(host, port);
+    network.measured(performance.now() - began);
+    return socket;
   };
   const drop = () => { for (const s of open) s.destroy(); };
   vpn?.on('switch', drop);
@@ -129,6 +191,7 @@ export async function startGuard(vpn = null, blockList = null) {
   return {
     address: `127.0.0.1:${server.address().port}`,
     connect: connectNow,
+    speed: () => ({ ...network.speed(), ...(vpn?.enabled ? { lookup: null, vpn: true } : {}) }),   // the VPN looks names up itself
     stop() { server.close(); server.closeAllConnections(); for (const s of open) s.destroy(); },
   };
 }

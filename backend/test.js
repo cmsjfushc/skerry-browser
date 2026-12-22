@@ -13,7 +13,7 @@ import { startDesktop } from './session.js';
 import { Movies } from './movies.js';
 import { Engine, findAdBlocker } from './engine.js';
 import { BlockList } from './blocklist.js';
-import { isPrivateAddress, startGuard } from './guard.js';
+import { isPrivateAddress, publicNetwork, startGuard } from './guard.js';
 import { createSession } from './session.js';
 import { fetchText, readWireGuard } from './vpn.js';
 import { checkUrl, createSkerry, readConfig } from './server.js';
@@ -511,4 +511,42 @@ test('search engines are reached through their SafeSearch servers', async () => 
   guard.stop();
   assert.deepEqual(went, ['forcesafesearch.google.com:443', 'strict.bing.com:443', 'www.wikipedia.org:443']);
   rmSync(folder, { recursive: true, force: true });
+});
+
+test('names are looked up once and a silent address does not hold up a page', async () => {
+  const answering = net.createServer((s) => s.on('error', () => {})).listen(0, '127.0.0.1');
+  await new Promise((r) => answering.once('listening', r));
+  const { port } = answering.address();
+  const asked = [], dialled = [];
+  const network = publicNetwork({
+    lookup: async (name, { family }) => {
+      asked.push(`${name} ${family}`);
+      await new Promise((r) => setTimeout(r, 30));
+      if (name === 'six.example' && family === 4) throw new Error('ENOTFOUND');
+      if (name === 'gone.example') throw new Error('ENOTFOUND');
+      return { 'slow.example': [{ address: '192.0.2.1' }, { address: '192.0.2.2' }], 'home.example': [{ address: '192.168.1.1' }] }[name] || [{ address: '192.0.2.2' }];
+    },
+    dial: (address) => {
+      dialled.push(address);
+      return address === '192.0.2.1' ? new net.Socket() : net.connect(port, '127.0.0.1');   // the first never answers
+    },
+  });
+  const sockets = await Promise.all(Array.from({ length: 40 }, () => network.connect('many.example', 443)));
+  assert.equal(asked.length, 1, 'one lookup for forty connections');
+  const began = Date.now();
+  sockets.push(await network.connect('slow.example', 443));
+  assert.ok(Date.now() - began < 2000, 'moved on quickly');
+  assert.deepEqual(dialled.slice(-2), ['192.0.2.1', '192.0.2.2']);
+  sockets.push(await network.connect('six.example', 443));
+  assert.deepEqual(asked.slice(-2), ['six.example 4', 'six.example 6']);
+  await assert.rejects(network.connect('home.example', 443), /private/);
+  await assert.rejects(network.connect('home.example', 443), /private/);
+  const before = asked.length;
+  await assert.rejects(network.connect('gone.example', 443));
+  await assert.rejects(network.connect('gone.example', 443));
+  assert.equal(asked.length, before + 4, 'failures are not remembered');
+  const speed = network.speed();
+  assert.ok(speed.lookup >= 25 && speed.connect !== null);
+  sockets.forEach((s) => s.destroy());
+  answering.close();
 });

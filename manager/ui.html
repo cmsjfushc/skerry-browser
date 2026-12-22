@@ -109,7 +109,12 @@ function draw(s) {
     $('share-text').textContent = !s.sharing ? 'Off. Skerry only opens on this computer. Turning this on gives it a temporary public address through Cloudflare.'
       : s.public ? `On: ${s.public}. This address changes each time sharing starts, so friends then need a new link.` : 'On. Waiting for the address…';
   }
-  $('checks').replaceChildren(...s.checks.map((c) => el('div', { className: 'row' }, el('span', { className: `dot ${c.ok ? 'ok' : 'no'}` }), el('span', { textContent: c.name }), el('span', { className: 'soft small', textContent: c.text }))));
+  const checks = [...s.checks], net = e?.network;
+  if (up && net && net.connect !== null) {
+    checks.push({ name: 'Website speed', ok: (net.lookup ?? 0) < 400 && net.connect < 1000, text: `${net.lookup === null ? '' : `${net.lookup} ms to look up, `}${net.connect} ms to connect${net.vpn ? ' (VPN)' : ''}` });
+  }
+  if (up && Number.isFinite(e.processor)) checks.push({ name: 'Processor', ok: e.processor < 85, text: `${e.processor}% busy` });
+  $('checks').replaceChildren(...checks.map((c) => el('div', { className: 'row' }, el('span', { className: `dot ${c.ok ? 'ok' : 'no'}` }), el('span', { textContent: c.name }), el('span', { className: 'soft small', textContent: c.text }))));
 }
 
 async function remove(p) { if (await box(`Remove ${p.name}?`, [text('Their link stops working straight away, and their logins and downloads are deleted.')], [['Cancel'], ['Remove', true]])) act('uninvite', { person: p.id }); }
