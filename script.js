@@ -89,6 +89,7 @@ const DEFAULTS = {
     { title: 'Tor check', url: 'https://check.torproject.org/' },
     { title: 'Onion list', url: 'https://github.com/alecmuffett/real-world-onion-sites' },
     { title: 'Ahmia', url: 'http://juhanurmihxlp77nkq76byazcldy2hlmovfu2epvl5ankdibsot4csyd.onion/' },
+    { title: 'Onion Search', url: 'https://onionsearchengine.com/' },
     { title: 'DuckDuckGo', url: 'https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/' },
     { title: 'BBC News', url: 'https://www.bbcnewsd73hkzno2ini43t4gblxvycyac5aw4gnv7t2rccijh7745uqd.onion/' },
     { title: 'NY Times', url: 'https://www.nytimesn7cgmftshazwhfgzm37qxb44r64ytbb2dj3x62d2lljsciiyd.onion/' },
@@ -99,13 +100,19 @@ const DEFAULTS = {
   ],
 };
 
-const settings = { ...DEFAULTS, ...store.get('settings', {}) };
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const savedSettings = store.get('settings', {});
+// Earlier versions also saved the built-in list, which would hide shortcuts added since.
+if (same(savedSettings.onionShortcuts, DEFAULTS.onionShortcuts.filter((s) => s.title !== 'Onion Search'))) delete savedSettings.onionShortcuts;
+const settings = { ...DEFAULTS, ...savedSettings };
 let bookmarks = store.get('bookmarks', []);
 let history = store.get('history', []);
 
 function setSetting(key, value) {
   settings[key] = value;
-  if (!store.set('settings', settings)) toast('This browser is not letting Skerry save settings.');
+  // Only what was changed is saved, so new built-in choices still arrive.
+  const changed = Object.fromEntries(Object.entries(settings).filter(([k, v]) => !same(v, DEFAULTS[k])));
+  if (!store.set('settings', changed)) toast('This browser is not letting Skerry save settings.');
   applySettings();
 }
 

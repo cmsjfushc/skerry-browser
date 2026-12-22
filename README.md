@@ -206,7 +206,7 @@ If any step fails, Onion Mode stays off and nothing opens. It never falls back t
 >
 > If Tor stops at a low percentage, the engine's host blocks it. Use another host.
 
-The Onion new-tab page has its own shortcuts: **Onion list** and **Ahmia** (a search engine) for finding sites, plus news, mail and Tor Project sites. Use **Add** for your own, and right-click or long-press one to edit or remove it. Shortcuts you add are saved on your device. Only copy onion addresses from a site you trust, because fakes are common.
+The Onion new-tab page has its own shortcuts: **Onion list**, **Ahmia** and **Onion Search** (search engines) for finding sites, plus news, mail and Tor Project sites. Use **Add** for your own, and right-click or long-press one to edit or remove it. Shortcuts you add are saved on your device. Only copy onion addresses from a site you trust, because fakes are common. Onion Search describes itself as uncensored, so its results can include scams and illegal sites.
 
 **Know the limits:**
 
