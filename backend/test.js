@@ -1,13 +1,14 @@
 // Run with: npm test
 // Uses a small local website, so no internet connection is needed.
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import WebSocket from 'ws';
+import { isPrivateAddress, startGuard } from './guard.js';
 import { checkUrl, createSkerry, readConfig } from './server.js';
 
 const PAGE = `<!doctype html><title>Home page</title><style>*{margin:0}a,input,select,button{position:absolute;left:0;width:200px;height:30px}</style>
@@ -33,13 +34,16 @@ function until(match, ms = 5000) {
 }
 const forget = () => { seen.length = 0; };
 const click = (id, x, y) => { for (const kind of ['move', 'down', 'up']) send('mouse', { id, kind, x, y, button: 0, clicks: 1 }); };
-const connect = (token) => new Promise((resolve) => {
+const guests = new Map();
+const connect = (token, inbox) => new Promise((resolve) => {
   const s = new WebSocket(`ws://127.0.0.1:${app.port}/engine`);
+  if (inbox) guests.set(s, inbox);
   s.on('open', () => { s.send(JSON.stringify({ t: 'hello', token })); });
   s.on('message', (d, binary) => {
     const m = binary ? { t: d[0] === 1 ? 'frame' : 'audio', epoch: d[1], data: d.subarray(2) } : JSON.parse(d);
     if (m.t === 'welcome') resolve({ s, welcome: m });
     if (m.t === 'frame') s.send('{"t":"shown"}');
+    if (guests.has(s)) return void guests.get(s).push(m);
     seen.push(m);
     for (const w of [...waiting]) if (w.match(m)) { waiting.splice(waiting.indexOf(w), 1); w.resolve(m); }
   });
@@ -202,4 +206,59 @@ test('clearing site data removes cookies', async () => {
   await until((m) => m.t === 'wiped');
   forget(); send('open', { id: 'n', mode: 'regular', url: `${base}/cookie` });
   assert.equal((await until((m) => m.tab?.id === 'n' && m.tab.title.startsWith('/cookie'))).tab.title, '/cookie none');
+});
+
+test('friends get a separate browser, and the owner can remove them', async () => {
+  forget(); send('invite', { name: 'Ana' });
+  const { token } = await until((m) => m.t === 'invited');
+  assert.equal(readdirSync(dir).some((f) => f.startsWith('people') && f.endsWith('.json') && readFileSync(path.join(dir, f), 'utf8').includes(token)), false, 'the token itself is not stored');
+  send('open', { id: 'mine', mode: 'regular', url: `${base}/cookie-owner` });
+  await until((m) => m.tab?.id === 'mine' && m.tab.title.startsWith('/cookie-owner'));
+
+  const inbox = [];
+  const say = (t, m = {}) => ana.s.send(JSON.stringify({ t, ...m }));
+  const hears = async (match) => { for (let i = 0; i < 100; i++) { const hit = inbox.find(match); if (hit) return hit; await new Promise((r) => setTimeout(r, 50)); } throw new Error(`the guest never got ${match}`); };
+  const ana = await connect(token, inbox);
+  assert.equal(ana.welcome.owner, false);
+  assert.deepEqual(ana.welcome.tabs, [], 'the owner’s tabs are not visible');
+  assert.equal(ws.readyState, 1, 'the owner stays connected');
+  say('open', { id: 'g', mode: 'regular', url: `${base}/cookie-guest` });
+  assert.equal((await hears((m) => m.tab?.id === 'g' && m.tab.title.startsWith('/cookie-guest'))).tab.title, '/cookie-guest none');
+
+  // A guest cannot touch the owner's tabs, invite people or remove people.
+  say('invite', { name: 'Eve' }); say('people'); say('close', { id: 'mine' }); say('selection', { id: 'mine', ask: 7 });
+  assert.equal((await hears((m) => m.ask === 7)).text, '');
+  assert.equal(inbox.some((m) => m.t === 'invited' || m.t === 'people'), false);
+
+  // A guest cannot make the engine hand over one of its own files.
+  say('open', { id: 'g', mode: 'regular', url: base });
+  await hears((m) => m.tab?.title === 'Home page' && !m.tab.loading);
+  for (const kind of ['move', 'down', 'up']) say('mouse', { id: 'g', kind, x: 20, y: 295, button: 0, clicks: 1 });
+  const { q } = await hears((m) => m.q?.type === 'files');
+  say('answer', { question: q.question, value: [path.join(dir, 'token')] });
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(inbox.some((m) => m.tab?.title.startsWith('file ')), false);
+
+  forget(); send('people');
+  const { list } = await until((m) => m.t === 'people');
+  assert.deepEqual(list.map((p) => [p.name, p.online]), [['Ana', true]]);
+  const left = new Promise((r) => ana.s.once('close', r));
+  send('uninvite', { person: list[0].id });
+  assert.equal(await left, 4003);
+  assert.equal((await connect(token, [])).code, 4003);
+  send('selection', { id: 'mine', ask: 8 });
+  await until((m) => m.ask === 8);
+});
+
+test('private addresses are blocked however they are reached', async () => {
+  for (const ip of ['127.0.0.1', '10.1.2.3', '172.20.0.1', '192.168.1.1', '169.254.169.254', '0.0.0.0', '::1', '::', '::ffff:127.0.0.1', '::ffff:7f00:1', 'fd00::1', 'fe80::1']) assert.equal(isPrivateAddress(ip), true, ip);
+  for (const ip of ['140.82.112.3', '1.1.1.1', '2606:4700:4700::1111']) assert.equal(isPrivateAddress(ip), false, ip);
+  const guard = await startGuard();
+  const [host, port] = guard.address.split(':');
+  const target = site.address().port;
+  for (const name of ['127.0.0.1', 'localhost']) {
+    assert.equal(await new Promise((r) => http.get({ host, port, path: `http://${name}:${target}/two` }, (res) => { res.resume(); r(res.statusCode); })), 502);
+    assert.equal(await new Promise((r) => http.request({ host, port, method: 'CONNECT', path: `${name}:${target}` }).on('connect', (res, socket) => { socket.destroy(); r(res.statusCode); }).end()), 502);
+  }
+  guard.stop();
 });

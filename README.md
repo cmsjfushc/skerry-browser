@@ -31,7 +31,10 @@ docker-compose.yml      starts the engine with Docker
 .devcontainer/          starts the engine in GitHub Codespaces
 backend/
   server.js             web server, access token, messages
+  session.js            one person's browser
+  people.js             who is invited
   engine.js             controls Chromium: tabs, picture, sound, input, downloads
+  guard.js              keeps browsing away from private network addresses
   tor.js                starts Tor and reports its progress
   page-script.js        makes dropdown lists work in a streamed page
   test.js               automated tests
@@ -122,6 +125,22 @@ You can always open the engine's own link and skip this step. To use your GitHub
 2. In Skerry open the **menu**, then **Connect an engine**. Enter the address and the token.
 3. Recommended: set `ALLOWED_ORIGINS=https://YOUR-NAME.github.io` on the engine, so that no other website can connect to it.
 
+## 5. Let friends use it
+
+You run one engine and your friends open a link. They need no GitHub account and no codespace.
+
+1. Make the engine reachable. In Codespaces: **Ports** tab, port 8080, **Port Visibility**, **Public**. GitHub may set it back to private when the codespace restarts.
+2. In Skerry open the **menu**, then **Invite a friend**. Type their name and send them the link it makes.
+3. To see or remove people, open **Settings**, then **Friends**.
+
+Everyone gets a separate Chromium with their own tabs, logins, downloads and Onion Mode. Before you invite anyone, know that:
+
+- **The engine must be running** while they use it, and it uses *your* Codespaces hours.
+- **Websites see your engine's address** for everything your friends do. Only invite people you trust.
+- **You control the engine**, so your friends must trust you too: you could technically see their data.
+- **Memory is limited.** Up to 3 people can be connected at once by default (`MAX_PEOPLE`). You can always connect. For more people, use a bigger machine.
+- **GitHub's terms** say Codespaces is for developing the project, not for hosting a service for others. For regular use by several people, run the engine on your own computer or a server (option B).
+
 ### Engine settings
 
 Set these as environment variables, or in a `.env` file next to `docker-compose.yml` for the ones listed there.
@@ -134,6 +153,7 @@ Set these as environment variables, or in a `.env` file next to `docker-compose.
 | `DATA_DIR` | Where cookies and downloads are kept | `backend/data` |
 | `TOR_SOCKS` | Use a Tor you already run, e.g. `127.0.0.1:9050` | Starts its own Tor |
 | `IDLE_MINUTES` | Closes Chromium after nobody is connected | `15` |
+| `MAX_PEOPLE` | How many browsers may run at once | `3` |
 | `CHROMIUM_PATH`, `CHROMIUM_ARGS` | Another Chromium, or extra flags (flags are ignored in Onion Mode) | |
 | `ALLOW_PRIVATE_NETWORK` | `1` allows typing addresses such as `localhost` | Off |
 | `CHROMIUM_NO_SANDBOX` | See “Sandbox” | Off |
@@ -184,7 +204,7 @@ If any step fails, Onion Mode stays off and nothing opens. It never falls back t
 | Some sites show CAPTCHAs or refuse sign-in | They distrust data-centre addresses | Run the engine at home |
 | Camera, microphone, location, extensions | The engine is a remote computer | Not supported |
 | `Ctrl+T` and `Ctrl+W` | Your real browser keeps them | `Alt+T` and `Alt+W` |
-| Several people at once | The engine serves one viewer | Run one engine each |
+| One person on two devices at once | Each person has one screen | The newest device takes over |
 | Pop-up date and colour pickers, sites with a password pop-up (HTTP login) | Chromium draws them outside the page | Type the date; HTTP login is not supported |
 
 ## Shortcuts
@@ -207,4 +227,4 @@ cd backend
 npm test
 ```
 
-The tests use a small local website and cover links, typing, dropdowns, pop-ups, sound, downloads, uploads, private tabs, clearing data and Onion Mode's fail-closed behaviour. They need the packages from option C.
+The tests use a small local website and cover links, typing, dropdowns, pop-ups, sound, downloads, uploads, private tabs, clearing data, invited friends, private addresses and Onion Mode's fail-closed behaviour. They need the packages from option C.

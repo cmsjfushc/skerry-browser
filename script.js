@@ -119,9 +119,10 @@ function remember(tab) {
 // ===================================================================== the engine connection
 
 const engine = {
-  state: 'none',        // none, connecting, ready, denied, lost, elsewhere
+  state: 'none',        // none, connecting, ready, denied, lost, elsewhere, full
   onion: { state: 'off' },
   files: new Map(),
+  owner: false, people: [],
   socket: null, retry: 0, timer: null, asks: new Map(),
 
   get ready() { return this.state === 'ready'; },
@@ -159,6 +160,7 @@ const engine = {
       this.onion = { state: 'off' };
       if (e.code === 4003) return this.setState('denied');
       if (e.code === 4000) return this.setState('elsewhere');
+      if (e.code === 4008) return this.setState('full');
       this.setState('lost');
       this.timer = setTimeout(() => this.connect(url, token), Math.min(15000, 1000 * 2 ** this.retry++));
     };
@@ -184,7 +186,7 @@ const engine = {
 
 const engineText = () => ({
   none: 'Not connected', connecting: 'Connecting…', ready: 'Connected', denied: 'The access token was refused',
-  lost: 'Connection lost. Trying again…', elsewhere: 'In use in another window',
+  lost: 'Connection lost. Trying again…', elsewhere: 'In use in another window', full: 'Too many people are using it right now',
 }[engine.state]);
 
 function receive(m) {
@@ -195,6 +197,8 @@ function receive(m) {
       engine.files = new Map(m.files.map((f) => [f.id, f]));
       engine.hasSound = m.audio;
       engine.state = 'ready';
+      engine.owner = m.owner;
+      engine.send('people');
       for (const info of m.tabs) {
         const tab = findTab(info.id) || addTab({ id: info.id, mode: info.mode, background: true });
         Object.assign(tab, info, { remote: true, view: 'web' });
@@ -227,6 +231,8 @@ function receive(m) {
       if (m.mode === 'onion') removeTabs((t) => t.mode === 'onion');
       else if (currentTab()?.view === 'web') showHome(currentTab());
       break;
+    case 'people': engine.people = m.list; drawPeople(); break;
+    case 'invited': showInvite(m.name, m.token); break;
     case 'wiped': toast('Cookies, cache and site logins were deleted from the engine.'); break;
     case 'onion': onionChanged(m); break;
     case 'download': {
@@ -701,6 +707,8 @@ function renderNotice(tab) {
   let content = null;
   if (engine.state === 'elsewhere') {
     content = ['engine', 'Your engine is being used in another window or device.', h('button', { className: 'small', onclick: () => engine.connect(engine.url, engine.token()) }, 'Use it here')];
+  } else if (engine.state === 'full') {
+    content = ['engine', 'Too many people are using this engine. Try again in a few minutes.', h('button', { className: 'small', onclick: () => engine.connect(engine.url, engine.token()) }, 'Try again')];
   } else if (engine.state === 'denied') {
     content = ['warn', 'The engine refused the access token.', h('button', { className: 'small', onclick: connectDialog }, 'Enter token')];
   } else if (engine.state === 'lost') {
@@ -789,6 +797,9 @@ const PAGES = {
           engine.state === 'none' ? h('button', { className: 'btn main', onclick: connectDialog }, 'Connect') : h('button', { className: 'btn', onclick: () => engine.disconnect() }, 'Disconnect')),
         choice('quality', 'Picture quality', 'Lower it if video stutters.', { low: 'Low (fastest)', medium: 'Medium', high: 'High' }, viewport.send),
         toggle('sharp', 'Extra sharp text', 'Uses the full resolution of your screen. Needs a faster engine and connection.', viewport.send)),
+      engine.ready && engine.owner && group('Friends', 'Everyone you invite gets a separate browser with their own tabs, logins and downloads. They cannot see yours.',
+        h('div', { id: 'people' }, peopleRows()),
+        h('div', { className: 'row' }, h('div', {}, 'Invite someone', h('small', {}, 'Makes a private link for one person.')), h('button', { className: 'btn main', onclick: invite }, 'Invite'))),
       group('Search', '',
         choice('search', 'Search engine', 'Onion Mode always uses DuckDuckGo.', Object.fromEntries(Object.entries(SEARCH).map(([k, v]) => [k, v.name]))),
         toggle('suggestions', 'Suggestions from the search engine', 'Sends what you type to your search engine through your engine. Never used in private or Onion tabs. Suggestions from your own history and bookmarks always work.')),
@@ -1399,6 +1410,35 @@ function connectTo(url, token, keep) {
   engine.connect(url, token);
 }
 
+// ---------- friends (only the owner of the engine sees this) ----------
+
+const peopleRows = () => engine.people.map((p) => h('div', { className: 'row' },
+  h('div', {}, p.name, h('small', {}, p.online ? 'Using Skerry now' : 'Not connected')),
+  h('button', { className: 'btn danger', onclick: () => uninvite(p) }, 'Remove')));
+function drawPeople() { $('#people')?.replaceChildren(...peopleRows()); }
+
+async function invite() {
+  const r = await formBox('Invite a friend', { name: ['Their name', ''] }, 'Make link');
+  if (r?.name.trim()) engine.send('invite', { name: r.name });
+}
+
+async function uninvite(p) {
+  if (await confirmBox(`Remove ${p.name}?`, 'Their link stops working straight away, and their logins and downloads on your engine are deleted.', 'Remove')) engine.send('uninvite', { person: p.id });
+}
+
+async function showInvite(name, token) {
+  const link = `${engine.url}/#token=${encodeURIComponent(token)}`;
+  const box = h('input', { className: 'field', readOnly: true, value: link, 'aria-label': 'Invite link', onclick: (e) => e.target.select() });
+  const codespace = /\.app\.github\.dev$/.test(new URL(engine.url).hostname);
+  const send = () => (navigator.share ? navigator.share({ url: link }).catch(() => {}) : copyText(link).then((ok) => ok && toast('Link copied')));
+  await modal(`Link for ${name}`, [
+    h('p', {}, 'Send this only to them. It is shown once, and it works like a password.'), box,
+    h('button', { type: 'button', className: 'btn', onclick: send }, navigator.share ? 'Share link' : 'Copy link'),
+    codespace && h('p', { className: 'soft' }, 'For the link to work, port 8080 must be Public in the Ports tab of your codespace, and the codespace must be running.'),
+    h('p', { className: 'soft' }, 'They browse through your engine, so websites see its address and it uses your hours.'),
+  ].filter(Boolean), [['Done', true, 'main']]);
+}
+
 function tabMenu(tab, x, y) {
   menu([
     ['reload', 'Reload', () => navigation.reload(tab)],
@@ -1471,6 +1511,7 @@ const actions = {
       ['expand', 'Full screen', actions.fullscreen],
       [dark ? 'sun' : 'moon', dark ? 'Light mode' : 'Dark mode', () => setSetting('theme', dark ? 'light' : 'dark')],
       null,
+      ...(engine.ready && engine.owner ? [['plus', 'Invite a friend', invite]] : []),
       ['engine', engine.ready ? 'Engine connected' : 'Connect an engine', () => (engine.state === 'none' || engine.state === 'denied' ? connectDialog() : openPage('settings'))],
       ['settings', 'Settings', () => openPage('settings')],
     ], ...anchor(el), 'menu');

@@ -1,0 +1,115 @@
+// Keeps browsing away from the engine's own computer and private network.
+//
+// Typed addresses are checked by checkUrl. That alone is not enough, because a page can
+// link or redirect anywhere and a domain name can point at a private address. So regular
+// Chromium goes through the small proxy below, which looks up every name itself and only
+// connects to public addresses. It listens on this computer only and logs nothing.
+
+import dns from 'node:dns/promises';
+import http from 'node:http';
+import net from 'node:net';
+
+const blocked = new net.BlockList();
+for (const [address, bits] of [
+  ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
+  ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4], ['168.63.129.16', 32],
+]) blocked.addSubnet(address, bits, 'ipv4');
+for (const [address, bits] of [['::', 127], ['64:ff9b::', 96], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) blocked.addSubnet(address, bits, 'ipv6');
+
+export function isPrivateAddress(ip) {
+  const mapped = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+  if (mapped) return isPrivateAddress(mapped[1]);
+  if (/^::ffff:/i.test(ip)) return true;
+  const family = net.isIP(ip);
+  return !family || blocked.check(ip, `ipv${family}`);
+}
+
+function isPrivateHost(host) {
+  if (host === 'localhost' || /\.(localhost|local|internal)$/.test(host)) return true;
+  const ip = host.replace(/^\[|\]$/g, '');
+  return net.isIP(ip) > 0 && isPrivateAddress(ip);
+}
+
+/** Only ordinary web addresses may be opened. Returns the clean URL or throws. */
+export function checkUrl(input, mode, allowPrivate = false) {
+  let url;
+  try { url = new URL(input); } catch { throw new Error('That address is not valid.'); }
+  if (!/^https?:$/.test(url.protocol)) throw new Error('Only http and https addresses can be opened.');
+  const host = url.hostname.toLowerCase().replace(/\.$/, '');
+  if (host.endsWith('.onion') && mode !== 'onion') throw new Error('.onion sites only open in Onion Mode.');
+  if (!allowPrivate && isPrivateHost(host)) throw new Error('Addresses inside the engine’s own network are blocked.');
+  return url.href;
+}
+
+async function publicAddresses(host) {
+  const name = host.replace(/^\[|\]$/g, '');
+  const found = net.isIP(name) ? [{ address: name }] : await dns.lookup(name, { all: true, verbatim: false });
+  const good = found.filter((a) => !isPrivateAddress(a.address));
+  if (!good.length) throw new Error('private');
+  return good;
+}
+
+/** Connects to the exact address that was checked, so a second lookup cannot change it. */
+async function connectPublic(host, port) {
+  let problem;
+  for (const { address } of (await publicAddresses(host)).slice(0, 4)) {
+    try {
+      return await new Promise((resolve, reject) => {
+        const socket = net.connect({ host: address, port });
+        const timer = setTimeout(() => socket.destroy(new Error('timeout')), 10_000);
+        socket.once('connect', () => { clearTimeout(timer); socket.setNoDelay(true); resolve(socket); });
+        socket.once('error', (e) => { clearTimeout(timer); reject(e); });
+      });
+    } catch (e) { problem = e; }
+  }
+  throw problem;
+}
+
+export async function startGuard() {
+  const open = new Set();
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url);
+      if (url.protocol !== 'http:') throw new Error('protocol');
+      const socket = await connectPublic(url.hostname, Number(url.port) || 80);
+      open.add(socket);
+      socket.once('close', () => open.delete(socket));
+      const headers = { ...req.headers, connection: 'close' };
+      delete headers['proxy-connection'];
+      const upstream = http.request({ createConnection: () => socket, method: req.method, path: url.pathname + url.search, headers }, (r) => {
+        res.writeHead(r.statusCode, r.statusMessage, r.rawHeaders);
+        r.pipe(res);
+      });
+      upstream.on('error', () => res.destroy());
+      res.on('close', () => upstream.destroy());
+      req.pipe(upstream);
+    } catch {
+      if (!res.headersSent) res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
+      res.end('Skerry could not reach this address, or it is inside the engine’s own network.');
+    }
+  });
+  server.on('connect', async (req, client, head) => {
+    client.on('error', () => client.destroy());
+    open.add(client);
+    client.once('close', () => open.delete(client));
+    try {
+      const { hostname, port } = new URL(`http://${req.url}`);
+      const upstream = await connectPublic(hostname, Number(port) || (/:80$/.test(req.url) ? 80 : 443));
+      open.add(upstream);
+      upstream.once('close', () => { open.delete(upstream); client.destroy(); });
+      upstream.on('error', () => client.destroy());
+      client.once('close', () => upstream.destroy());
+      if (client.destroyed) return upstream.destroy();
+      client.write('HTTP/1.1 200 OK\r\n\r\n');
+      if (head.length) upstream.write(head);
+      upstream.pipe(client);
+      client.pipe(upstream);
+    } catch { client.end('HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n'); }
+  });
+  server.on('clientError', (e, socket) => socket.destroy());
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+  return {
+    address: `127.0.0.1:${server.address().port}`,
+    stop() { server.close(); server.closeAllConnections(); for (const s of open) s.destroy(); },
+  };
+}

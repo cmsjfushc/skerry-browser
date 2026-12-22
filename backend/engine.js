@@ -13,7 +13,7 @@ import { pageScript, noWebRTC } from './page-script.js';
 
 const execute = promisify(execFile);
 // Never wait forever for a helper program.
-const run = (command, args) => execute(command, args, { timeout: 4000, killSignal: 'SIGKILL' });
+const run = (command, args, env) => execute(command, args, { timeout: 4000, killSignal: 'SIGKILL', env: { ...process.env, ...env } });
 const newId = () => randomBytes(8).toString('hex');
 const QUALITY = { low: 40, medium: 65, high: 85 };
 const TOR_CHECK = 'https://check.torproject.org/api/ip';
@@ -38,6 +38,8 @@ export class Engine extends EventEmitter {
    * @param {string} o.dataDir
    * @param {string} o.display      X display that Chromium draws on, for example ":99"
    * @param {boolean} o.audio       whether PulseAudio is available
+   * @param {object} o.env          where this person's sound server is
+   * @param {string} [o.guard]      proxy that blocks private addresses (see guard.js)
    * @param {boolean} o.noSandbox
    * @param {string[]} [o.extraArgs] extra Chromium flags (ignored for Onion Mode)
    * @param {string} [o.socks]      Tor SOCKS address (required for Onion Mode)
@@ -88,6 +90,10 @@ export class Engine extends EventEmitter {
         '--incognito', '--lang=en-US',
       );
     } else {
+      if (this.guard) {
+        args.push(`--proxy-server=http://${this.guard}`, '--proxy-bypass-list=<-loopback>', '--disable-quic',
+          '--force-webrtc-ip-handling-policy=disable_non_proxied_udp');
+      }
       args.push(...this.extraArgs);
     }
 
@@ -102,8 +108,7 @@ export class Engine extends EventEmitter {
       env: {
         PATH: process.env.PATH,
         HOME: process.env.HOME,
-        XDG_RUNTIME_DIR: process.env.XDG_RUNTIME_DIR || '',
-        PULSE_SERVER: process.env.PULSE_SERVER || '',
+        ...this.env,
         DISPLAY: this.display,
         PULSE_SINK: this.sink,
         LANG: 'en_US.UTF-8',
@@ -143,7 +148,7 @@ export class Engine extends EventEmitter {
       this.browser.process()?.kill('SIGKILL');
     }
     this.tabs.clear();
-    if (this.sinkModule) await run('pactl', ['unload-module', this.sinkModule]).catch(() => {});
+    if (this.sinkModule) await run('pactl', ['unload-module', this.sinkModule], this.env).catch(() => {});
     if (this.kind === 'onion') this.eraseFiles();
   }
 
@@ -480,16 +485,18 @@ export class Engine extends EventEmitter {
     return new Promise((resolve) => {
       const question = newId();
       this.questions ??= new Map();
-      this.questions.set(question, resolve);
+      this.questions.set(question, { resolve, type });
       if (!this.emit('question', { type, question, tab: tab.id, ...data })) this.answer(question, null);
     });
   }
 
   answer(question, value) {
-    const resolve = this.questions?.get(question);
+    const waiting = this.questions?.get(question);
     this.questions?.delete(question);
-    resolve?.(value);
+    waiting?.resolve(value);
   }
+
+  isFileQuestion(question) { return this.questions?.get(question)?.type === 'files'; }
 
   /** Cancels everything that is still waiting, so that no page stays frozen. */
   cancelQuestions() {
@@ -539,7 +546,7 @@ export class Engine extends EventEmitter {
     try {
       const { stdout } = await run('pactl', [
         'load-module', 'module-null-sink', `sink_name=${this.sink}`, 'rate=48000', 'channels=2',
-      ]);
+      ], this.env);
       this.sinkModule = stdout.trim();
     } catch (e) {
       this.audio = false;
@@ -551,7 +558,7 @@ export class Engine extends EventEmitter {
     if (!this.audio) return;
     this.recorder = spawn('parec', [
       `--device=${this.sink}.monitor`, '--format=s16le', '--rate=48000', '--channels=2', '--latency-msec=20',
-    ], { stdio: ['ignore', 'pipe', 'ignore'] });
+    ], { stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, ...this.env } });
     this.recorder.on('error', () => {});
     let rest = Buffer.alloc(0);
     this.recorder.stdout.on('data', (chunk) => {
