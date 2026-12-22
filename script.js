@@ -1888,7 +1888,18 @@ addEventListener('keydown', (e) => {
 
 let sameOriginEngine = false;
 
+/** Browsers keep separate storage for "localhost" and "127.0.0.1", so the token and bookmarks
+ * would seem to be forgotten. Always use the one that Skerry Manager opens. */
+async function oneAddress() {
+  if (location.hostname !== 'localhost' || location.protocol !== 'http:' || settings.engineUrl) return false;
+  const other = `http://127.0.0.1${location.port ? `:${location.port}` : ''}`;
+  try { await fetch(`${other}/api/health`, { mode: 'no-cors', signal: AbortSignal.timeout(2000) }); } catch { return false; }
+  location.replace(`${other}/${location.hash}`);
+  return true;
+}
+
 async function start() {
+  if (await oneAddress()) return;
   applySettings();
   checkAway();
   const saved = settings.restoreTabs ? store.get('tabs', null) : null;

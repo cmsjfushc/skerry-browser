@@ -590,6 +590,12 @@ func (m *manager) act(name string) error {
 			return m.compose(ctx, "--profile", "share", "stop", "skerry", "share")
 		})
 	case "restart":
+		// A newer manager brings a newer Skerry, which "docker compose restart" would not use.
+		if version, err := m.unpack(); err == nil {
+			if built, _ := os.ReadFile(m.path("built")); string(built) != version {
+				return m.start(false)
+			}
+		}
 		return m.background("Restarting", func(ctx context.Context) error { return m.compose(ctx, "restart", "skerry") })
 	}
 	return errors.New("Unknown action")
