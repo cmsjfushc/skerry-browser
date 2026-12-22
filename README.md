@@ -211,7 +211,7 @@ If the VPN stops, pages stop loading. They never go around it, also after a rest
 - No accounts, analytics, ads or trackers. Settings, bookmarks and history stay in your browser's storage.
 - The engine does not log or store visitors' IP addresses and never passes them to websites.
 - **Clear everything when I am away** (Settings, off at first) deletes your history, open tabs, site logins and downloads once Skerry has been closed or in the background for the time you choose. The engine clears its part on time, or when it next starts. Each device clears its own history when Skerry is next opened there.
-- **Get new token** (Settings) replaces your access token without the terminal. If Skerry Manager runs your engine, use **New token** there.
+- **Get new token** (Settings) replaces your access token without the terminal and shows you the new one. If Skerry Manager runs your engine, use **New token** there.
 - The engine blocks third-party cookies, which advertisers use to follow people between websites. A few embedded sign-ins may need the site opened directly.
 - With an engine on another computer, sites see its address. On your own computer, they see yours, as usual.
 - With an engine connected, search suggestions send what you type in regular tabs to your search engine. Turn this off in Settings.

@@ -1506,12 +1506,14 @@ async function tokenRenewed(token) {
   try { sessionStorage.setItem('skerry.token', token); } catch { /* storage is off */ }
   if (kept) store.set('token', token);
   const link = `${engine.url}/#token=${encodeURIComponent(token)}`;
-  // The token is not shown, so a screenshot of this box gives nothing away.
-  const copy = () => copyText(link).then((ok) => ok && toast('Link copied. Open it only on your own devices.'));
+  const copy = (text, done) => copyText(text).then((ok) => ok && toast(done));
   await modal('Your token was changed', [
     h('p', {}, 'The old one no longer works, and this device is already using the new one.'),
-    h('p', { className: 'soft' }, 'To use Skerry on another device of yours, copy a sign-in link and open it there. It works like a password, so never send it to anyone.'),
-    h('button', { type: 'button', className: 'btn', onclick: copy }, 'Copy link for my other device'),
+    h('div', { className: 'token', 'aria-label': 'Your new token' }, token),
+    h('div', { className: 'btns' },
+      h('button', { type: 'button', className: 'btn', onclick: () => copy(token, 'Token copied') }, 'Copy token'),
+      h('button', { type: 'button', className: 'btn', onclick: () => copy(link, 'Link copied. Open it only on your own devices.') }, 'Copy link for my other device')),
+    h('p', { className: 'soft' }, 'It works like a password. Save it somewhere private, and do not send it or a screenshot of it to anyone.'),
   ], [['Done', true, 'main']]);
 }
 
