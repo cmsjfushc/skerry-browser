@@ -72,7 +72,7 @@ export class Engine extends EventEmitter {
     mkdirSync(this.profile, { recursive: true });
     mkdirSync(this.downloads, { recursive: true });
     if (this.audio) await this.createSink();
-    this.blockTrackingCookies();
+    this.protectProfile();
 
     const args = [
       '--no-first-run', '--no-default-browser-check',
@@ -161,11 +161,18 @@ export class Engine extends EventEmitter {
     return this.adBlockJob;
   }
 
-  /** Stops advertisers from using cookies to follow people from one website to another. */
-  blockTrackingCookies() {
+  /**
+   * Stops advertisers from using cookies to follow people from one website to another, and
+   * keeps no list of visited sites on this computer. Skerry's own history is in the frontend.
+   */
+  protectProfile() {
+    for (const name of ['History', 'Favicons', 'Top Sites', 'Visited Links', 'Sessions']) {
+      for (const end of ['', '-journal']) rmSync(path.join(this.profile, 'Default', name + end), { recursive: true, force: true });
+    }
     const file = path.join(this.profile, 'Default', 'Preferences');
     let prefs = {};
     try { prefs = JSON.parse(readFileSync(file, 'utf8')); } catch { /* a new profile */ }
+    prefs.history = { ...prefs.history, saving_disabled: true };
     prefs.profile = { ...prefs.profile, cookie_controls_mode: 1, block_third_party_cookies: true };
     mkdirSync(path.dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify(prefs));

@@ -431,3 +431,24 @@ test('movies arrive in parts, play in pieces and stay private to the owner', asy
   assert.equal((await fetch(url)).status, 404);
   assert.ok(!existsSync(path.join(dir, 'movies', id)));
 });
+
+test('the engine keeps no list of visited sites on its computer', async () => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'skerry-history-'));
+  const { display, stop } = await startDesktop(() => {});
+  const old = path.join(folder, 'regular-profile', 'Default');
+  mkdirSync(old, { recursive: true });
+  writeFileSync(path.join(old, 'History-journal'), 'left by an earlier version');
+  const engine = new Engine({ kind: 'regular', dataDir: folder, display, audio: false, env: {}, noSandbox: process.env.CHROMIUM_NO_SANDBOX === '1' });
+  try {
+    await engine.start();
+    const tab = await engine.open('h1', 'regular', `${base}/two`);
+    for (let i = 0; i < 50 && await tab.page.title().catch(() => '') !== 'Page two'; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.equal(await tab.page.title(), 'Page two');
+    await new Promise((r) => setTimeout(r, 1500));
+    await engine.stop();
+    for (const name of readdirSync(old).filter((n) => /^(History|Top Sites|Favicons)/.test(n))) {
+      const text = readFileSync(path.join(old, name)).toString('latin1');
+      assert.ok(!text.includes(new URL(base).host) && !text.includes('Page two') && !text.includes('earlier version'), name);
+    }
+  } finally { await engine.stop(); stop(); rmSync(folder, { recursive: true, force: true }); }
+});

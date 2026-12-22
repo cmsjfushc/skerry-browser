@@ -583,7 +583,7 @@ function render() {
   $('#screen').hidden = !remote;
   for (const t of tabs) if (t.frame) t.frame.hidden = t !== tab || t.view !== 'web' || remote;
   renderNotice(tab);
-  document.title = `${tabTitle(tab)} – Skerry`;
+  document.title = 'Skerry';                // the browser you are using saves this in its history
 }
 
 const tabTitle = (tab) => (tab.view === 'home' ? 'New tab' : tab.view === 'web' ? tab.title || hostOf(tab.url) || 'Loading' : tab.title);
