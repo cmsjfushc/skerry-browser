@@ -15,6 +15,9 @@ export class People {
     this.guests = existsSync(this.file) ? JSON.parse(readFileSync(this.file, 'utf8')) : [];
   }
 
+  /** Replaces the owner's token. The old one stops working at once. */
+  renewOwner(token) { this.ownerHash = digest(token); }
+
   find(token) {
     const given = digest(token);
     if (timingSafeEqual(given, this.ownerHash)) return OWNER;

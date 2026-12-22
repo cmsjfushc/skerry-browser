@@ -1,7 +1,7 @@
 // Run with: npm test
 // Uses a small local website, so no internet connection is needed.
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
@@ -9,6 +9,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import WebSocket from 'ws';
 import { isPrivateAddress, startGuard } from './guard.js';
+import { createSession } from './session.js';
 import { checkUrl, createSkerry, readConfig } from './server.js';
 
 const PAGE = `<!doctype html><title>Home page</title><style>*{margin:0}a,input,select,button{position:absolute;left:0;width:200px;height:30px}</style>
@@ -261,6 +262,70 @@ test('private addresses are blocked however they are reached', async () => {
     assert.equal(await new Promise((r) => http.request({ host, port, method: 'CONNECT', path: `${name}:${target}` }).on('connect', (res, socket) => { socket.destroy(); r(res.statusCode); }).end()), 502);
   }
   guard.stop();
+});
+
+test('logins are cleared when someone is away, and not while they are here', async () => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'skerry-away-'));
+  const make = () => createSession({ dataDir: folder, torPort: 9099, config: { ...readConfig({}), noSandbox: true }, hooks: { awayMinute: 100 }, guard: '', newTicket: () => '', log() {} });
+  const fake = () => { const got = []; return { readyState: 1, bufferedAmount: 0, got, close() {}, send(d) { if (typeof d === 'string') got.push(JSON.parse(d)); } }; };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const mark = path.join(folder, 'regular-profile', 'login');
+  const signIn = () => { mkdirSync(path.dirname(mark), { recursive: true }); writeFileSync(mark, 'x'); };
+  let s = make();
+  let c = fake();
+  try {
+    signIn();
+    await s.attach(c, {});
+    await wait(1700);
+    assert.equal(existsSync(mark), true, 'off until chosen');
+    await s.handle(c, { t: 'autoClear', minutes: 7 });
+    assert.match(c.got.at(-1).message, /auto-clear/);
+    await s.handle(c, { t: 'autoClear', minutes: 15 });             // 1.5 seconds in this test
+    for (let i = 0; i < 5; i++) { await wait(500); await s.handle(c, { t: 'here' }); }
+    assert.equal(existsSync(mark), true, 'kept while they are here');
+    await wait(2200);                                              // connected, but in the background
+    assert.equal(existsSync(mark), false);
+    assert.equal(c.got.some((m) => m.t === 'cleared'), true);
+
+    signIn(); await s.handle(c, { t: 'here' }); s.detach(c);
+    await wait(2200);
+    assert.equal(existsSync(mark), false, 'cleared after closing Skerry');
+    c = fake(); await s.attach(c, {});
+    const hello = c.got.find((m) => m.t === 'welcome');
+    assert.deepEqual([hello.autoClear, hello.cleared], [15, true]);
+
+    signIn(); await s.handle(c, { t: 'here' }); await s.close();     // the engine is switched off meanwhile
+    await wait(1700);
+    assert.equal(existsSync(mark), true);
+    s = make(); c = fake(); await s.attach(c, {});
+    assert.equal(existsSync(mark), false, 'cleared before they can use it again');
+    assert.equal(c.got.find((m) => m.t === 'welcome').cleared, true);
+  } finally { await s.close(); rmSync(folder, { recursive: true, force: true }); }
+});
+
+test('the owner can replace their token, and a guest cannot', async () => {
+  const old = app.token;
+  forget(); send('invite', { name: 'Kim' });
+  const { token: kim } = await until((m) => m.t === 'invited');
+  const inbox = [];
+  const guest = await connect(kim, inbox);
+  assert.equal(guest.welcome.canRenew, false);
+  guest.s.send(JSON.stringify({ t: 'renewToken' }));
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(app.token, old);
+  forget(); send('renewToken');
+  const { token } = await until((m) => m.t === 'renewed');
+  assert.notEqual(token, old);
+  assert.equal(readFileSync(path.join(dir, 'token'), 'utf8'), token, 'kept for the next start');
+  assert.equal((await connect(old, [])).code, 4003, 'the old one is refused');
+  assert.equal(ws.readyState, 1, 'this device stays connected');
+  assert.equal(guest.s.readyState, 1, 'friends stay connected');
+  const again = await fetch(`http://127.0.0.1:${app.port}/api/admin/status`, { headers: { Authorization: `Bearer ${app.token}` } });
+  assert.equal(again.status, 200);
+  forget(); send('people');
+  const { list } = await until((m) => m.t === 'people');
+  send('uninvite', { person: list.find((p) => p.name === 'Kim').id });
+  await until((m) => m.t === 'people' && !m.list.some((p) => p.name === 'Kim'));
 });
 
 test('the manager API needs the owner’s token and shows who is on', async () => {

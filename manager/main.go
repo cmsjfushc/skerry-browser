@@ -195,6 +195,8 @@ func (m *manager) routes(host string, finished chan struct{}, stay bool) http.Ha
 			err = m.useRemote(r.Context(), in.URL, in.Token)
 		case "start", "stop", "restart":
 			err = m.act(r.PathValue("action"))
+		case "new-token":
+			err = m.newToken()
 		case "claude-key":
 			err = m.claude.useKey(r.Context(), in.Token)
 		case "ask":
@@ -534,6 +536,23 @@ func (m *manager) act(name string) error {
 		return m.background("Restarting", func(ctx context.Context) error { return m.compose(ctx, "restart", "skerry") })
 	}
 	return errors.New("Unknown action")
+}
+
+// newToken replaces the access token of the Skerry on this computer and restarts it.
+func (m *manager) newToken() error {
+	m.mu.Lock()
+	job, mode := m.job, m.conf.Mode
+	m.mu.Unlock()
+	if job != "" {
+		return errors.New("Please wait: " + job + ".")
+	}
+	if mode != "local" {
+		return errors.New("Open that Skerry and use Settings, Access token.")
+	}
+	if err := m.save(func(c *config) { c.LocalToken = secret() }); err != nil {
+		return err
+	}
+	return m.start(false)
 }
 
 func (m *manager) setJob(name string) { m.mu.Lock(); m.job = name; m.mu.Unlock() }

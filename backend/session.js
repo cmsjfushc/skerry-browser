@@ -5,6 +5,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { Away } from './away.js';
 import { Engine } from './engine.js';
 import { checkUrl } from './guard.js';
 import { Tor } from './tor.js';
@@ -28,6 +29,9 @@ export function createSession({ dataDir, torPort, config, hooks, guard, newTicke
   const engines = { regular: null, onion: null };
   const starting = { regular: null };
   let onion = { state: 'off' };
+  const away = new Away(dataDir, hooks.awayMinute);
+  let awayTimer = null;
+  let clearedWhileAway = false;
   const tor = new Tor({ socks: config.torSocks, dataDir, port: torPort, log });
 
   const send = (message) => { if (client?.readyState === 1) client.send(JSON.stringify(message)); };
@@ -213,6 +217,8 @@ export function createSession({ dataDir, torPort, config, hooks, guard, newTicke
     onion: ({ on: wanted }) => { queueOnion(() => (wanted ? onionOn() : onionOff())); },
     newIdentity: () => { queueOnion(async () => { await onionOff(); await onionOn(); }); },
 
+    autoClear({ minutes }) { away.choose(minutes); watchAway(); },
+    here: () => present(),
     async wipe() {
       const engine = engines.regular || new Engine(await engineOptions('regular'));
       engines.regular = null;
@@ -237,6 +243,47 @@ export function createSession({ dataDir, torPort, config, hooks, guard, newTicke
   };
   let shown = { id: null, epoch: 0 };
 
+  /** Called when they connect, and by Skerry every few seconds while it is on their screen. */
+  function present() {
+    clearedWhileAway = false;
+    try { away.here(); } catch (e) { log(`Could not save the auto-clear time: ${e.message}`); }
+    watchAway();
+  }
+
+  /** One at a time, so files are never deleted under a Chromium that is still closing. */
+  function queueRest(then) {
+    resting = Promise.resolve(resting).catch(() => {}).then(rest).then(then);
+    resting.catch((e) => log(`Could not close or clear a browser: ${e.message}`));
+    return resting;
+  }
+
+  /** Deletes logins, cookies, cache and downloads once this person has been away long enough. */
+  function watchAway() {
+    clearTimeout(awayTimer);
+    const left = away.left();
+    if (left === null) return;
+    awayTimer = setTimeout(() => {
+      if (away.left() !== 0) return;
+      if (client) clearInBackground().catch((e) => log(`Could not clear a browser: ${e.message}`)); else queueRest(eraseAway);
+    }, left);
+    awayTimer.unref();
+  }
+  /** Skerry is still connected but nobody is looking at it. */
+  async function clearInBackground() {
+    if (engines.onion) await queueOnion(() => onionOff());
+    await handlers.wipe();
+    away.cleared();
+    clearedWhileAway = true;
+    send({ t: 'cleared' });
+  }
+  function eraseAway() {
+    if (away.left() !== 0) return;
+    new Engine({ kind: 'regular', dataDir }).eraseFiles();
+    away.cleared();
+    clearedWhileAway = true;
+  }
+  watchAway();
+
   async function rest() {
     const engine = engines.regular || await starting.regular?.catch(() => null);
     engines.regular = null;
@@ -255,14 +302,18 @@ export function createSession({ dataDir, torPort, config, hooks, guard, newTicke
 
     async attach(ws, extra) {
       clearTimeout(idleTimer);
+      if (!client && away.left() === 0) queueRest(eraseAway);
       if (client && client !== ws) client.close(4000, 'Opened somewhere else');
       client = ws;
       await resting;
+      if (client !== ws) return;
+      const cleared = clearedWhileAway;
+      present();
       await desktop();
       if (client !== ws) return;
       const tabs = Object.values(engines).flatMap((e) => (e ? [...e.tabs.values()].map((t) => e.describe(t)) : []));
       const files = Object.values(engines).flatMap((e) => (e ? [...e.files.values()] : []));
-      send({ t: 'welcome', tabs, files, onion, ...extra });
+      send({ t: 'welcome', tabs, files, onion, autoClear: away.minutes, cleared, ...extra });
     },
 
     detach(ws) {
@@ -281,9 +332,10 @@ export function createSession({ dataDir, torPort, config, hooks, guard, newTicke
     },
 
     /** Closes everything to free memory. Cookies stay on disk for next time. */
-    rest() { clearTimeout(idleTimer); resting = rest(); return resting; },
+    rest() { clearTimeout(idleTimer); return queueRest(); },
 
     async close(code) {
+      clearTimeout(awayTimer);
       client?.close(code);
       client = null;
       await this.rest();

@@ -48,7 +48,7 @@ dialog { border:0; border-radius:20px; padding:22px; width:min(440px,calc(100vw 
   <div id="panel" hidden>
     <section><div class="hero" id="hero" role="status"><div class="lamp"></div><div><h1 id="text"></h1><p class="soft" id="detail"></p></div></div>
       <p class="bad" id="problem" hidden></p>
-      <div class="btns"><button class="main" id="docker"></button><button class="main" id="start">Start</button><button class="main" id="open">Open Skerry</button><button id="restart">Restart</button><button class="danger" id="stop">Stop</button><button id="codespaces">Open my codespaces</button></div></section>
+      <div class="btns"><button class="main" id="docker"></button><button class="main" id="start">Start</button><button class="main" id="open">Open Skerry</button><button id="restart">Restart</button><button id="new-token">New token</button><button class="danger" id="stop">Stop</button><button id="codespaces">Open my codespaces</button></div></section>
     <section id="people-box"><div class="head"><h2 id="count"></h2><button id="invite">Invite</button></div><div id="people"></div></section>
     <section id="share-box"><div class="head"><h2>Friends outside your home</h2><button id="share"></button></div><p class="soft small" id="share-text"></p></section>
     <section><h2>Is everything working?</h2><div id="checks"></div><div class="btns"><button id="details">Show details</button><button id="change">Change where Skerry is</button></div><pre id="log" hidden></pre></section>
@@ -131,7 +131,7 @@ function draw(s) {
   const running = local && s.checks.some((c) => c.name === 'Skerry program' && c.ok);
   $('docker').hidden = !local || s.docker === 'ready' || busy; $('docker').textContent = s.docker === 'missing' ? 'Get Docker Desktop' : 'Start Docker';
   $('start').hidden = !local || s.docker !== 'ready' || running || busy;
-  $('open').hidden = !up; $('restart').hidden = $('stop').hidden = !running || busy; $('codespaces').hidden = local || !/\.app\.github\.dev$/.test(s.address);
+  $('open').hidden = !up; $('restart').hidden = $('stop').hidden = !running || busy; $('new-token').hidden = !local || !running || busy; $('codespaces').hidden = local || !/\.app\.github\.dev$/.test(s.address);
 
   $('people-box').hidden = !up; $('share-box').hidden = !local || !up;
   if (up) {
@@ -167,6 +167,7 @@ $('choose-remote').onclick = async () => {
 };
 for (const name of ['start', 'open', 'restart', 'docker', 'codespaces', 'get-sunshine', 'open-sunshine', 'get-moonlight']) $(name).onclick = () => act(name);
 $('stop').onclick = async () => { const on = now.engine?.people.filter((p) => p.online).length; if (await box('Stop Skerry?', [text(on ? `${on} friend${on > 1 ? 's are' : ' is'} using it now and will be cut off.` : 'You can start it again any time.')], [['Cancel'], ['Stop', true]])) act('stop'); };
+$('new-token').onclick = async () => { if (await box('Get a new token?', [text('The old one stops working and Skerry restarts, which briefly disconnects everyone. Then press Open Skerry to sign in again. Your friends’ links keep working.')], [['Cancel'], ['Get new token', true]])) act('new-token'); };
 $('share').onclick = async () => {
   if (now.sharing) return act('unshare');
   if (await box('Turn sharing on?', [text('Anyone with an invite link can then reach your Skerry from the internet. Their browsing uses your home connection, so only invite people you trust. Traffic passes through Cloudflare, which could technically see it.')], [['Cancel'], ['Turn on', true]])) act('share');

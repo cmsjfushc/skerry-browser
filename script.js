@@ -75,7 +75,7 @@ const SEARCH = {
 };
 const DEFAULTS = {
   theme: 'system', search: 'google', suggestions: true, saveHistory: true, restoreTabs: true, bookmarksBar: true,
-  scene: 'coast', clock: true, name: '', quality: 'medium', sharp: false, volume: 100, muted: false, engineUrl: '',
+  scene: 'coast', clock: true, name: '', quality: 'medium', sharp: false, volume: 100, muted: false, engineUrl: '', autoClear: '0', autoClearUnsent: false,
   shortcuts: [
     { title: 'YouTube', url: 'https://www.youtube.com/' },
     { title: 'Wikipedia', url: 'https://en.wikipedia.org/' },
@@ -169,6 +169,7 @@ const engine = {
     clearTimeout(this.timer);
     if (this.socket) { this.socket.onclose = null; this.socket.close(); }
     this.url = url.replace(/\/+$/, '');
+    this.secret = token;
     this.setState('connecting');
     let socket;
     try { socket = new WebSocket(`${this.url.replace(/^http/, 'ws')}/engine`); } catch { this.setState('lost'); return; }
@@ -182,7 +183,7 @@ const engine = {
       if (e.code === 4000) return this.setState('elsewhere');
       if (e.code === 4008) return this.setState('full');
       this.setState('lost');
-      this.timer = setTimeout(() => this.connect(url, token), Math.min(15000, 1000 * 2 ** this.retry++));
+      this.timer = setTimeout(() => this.connect(url, this.secret), Math.min(15000, 1000 * 2 ** this.retry++));
     };
   },
 
@@ -218,6 +219,9 @@ function receive(m) {
       engine.hasSound = m.audio;
       engine.state = 'ready';
       engine.owner = m.owner;
+      engine.canRenew = m.canRenew;
+      if (m.cleared) clearLocal();
+      syncAutoClear(m.autoClear);
       engine.send('people');
       for (const info of m.tabs) {
         const tab = findTab(info.id) || addTab({ id: info.id, mode: info.mode, background: true });
@@ -252,8 +256,10 @@ function receive(m) {
       else if (currentTab()?.view === 'web') showHome(currentTab());
       break;
     case 'people': engine.people = m.list; drawPeople(); break;
+    case 'cleared': clearLocal(); break;
+    case 'renewed': tokenRenewed(m.token); break;
     case 'invited': showInvite(m.name, m.token); break;
-    case 'wiped': toast('Cookies, cache and site logins were deleted from the engine.'); break;
+    case 'wiped': engine.files.clear(); if (currentTab()?.view === 'downloads') renderPage(); toast('Cookies, cache and site logins were deleted from the engine.'); break;
     case 'onion': onionChanged(m); break;
     case 'download': {
       const before = engine.files.get(m.file.id);
@@ -819,6 +825,9 @@ const PAGES = {
           engine.state === 'none' ? h('button', { className: 'btn main', onclick: connectDialog }, 'Connect') : h('button', { className: 'btn', onclick: () => engine.disconnect() }, 'Disconnect')),
         choice('quality', 'Picture quality', 'Lower it if video stutters.', { low: 'Low (fastest)', medium: 'Medium', high: 'High' }, viewport.send),
         toggle('sharp', 'Extra sharp text', 'Uses the full resolution of your screen. Needs a faster engine and connection.', viewport.send)),
+      engine.ready && engine.owner && group('Access token', 'Your token is the password for your engine. Get a new one if somebody may have seen it.',
+        h('div', { className: 'row' }, h('div', {}, 'New token', h('small', {}, engine.canRenew ? 'The old one stops working straight away.' : 'This engine gets its token from Skerry Manager. Use New token there.')),
+          h('button', { className: 'btn main', disabled: !engine.canRenew, onclick: renewToken }, 'Get new token'))),
       engine.ready && engine.owner && group('Friends', 'Everyone you invite gets a separate browser with their own tabs, logins and downloads. They cannot see yours.',
         h('div', { id: 'people' }, peopleRows()),
         h('div', { className: 'row' }, h('div', {}, 'Invite someone', h('small', {}, 'Makes a private link for one person.')), h('button', { className: 'btn main', onclick: invite }, 'Invite'))),
@@ -832,6 +841,8 @@ const PAGES = {
       group('Privacy', 'Skerry has no accounts, analytics or trackers. Your settings, bookmarks and history stay in this browser’s own storage.',
         toggle('saveHistory', 'Save browsing history', 'Private and Onion tabs are never saved.'),
         toggle('restoreTabs', 'Reopen my tabs next time', '', saveTabs),
+        choice('autoClear', 'Clear everything when I am away', 'Deletes your history, open tabs, site logins and downloads after Skerry has been closed or in the background this long. Bookmarks stay.',
+          { 0: 'Never', 15: 'After 15 minutes', 60: 'After 1 hour', 1440: 'After 1 day' }, sendAutoClear),
         h('div', { className: 'row' }, h('div', {}, 'Browsing history', h('small', {}, `${history.length} pages saved`)), h('button', { className: 'btn danger', onclick: clearHistory }, 'Clear history')),
         h('div', { className: 'row' }, h('div', {}, 'Cookies and site data', h('small', {}, engine.ready ? 'Deletes logins, cookies and cache in the engine.' : 'Needs the engine. Without one, cookies belong to the browser you are using now, and web pages are not allowed to delete them. Use its own settings.')),
           h('button', { className: 'btn danger', disabled: !engine.ready, onclick: clearCookies }, 'Clear cookies')),
@@ -1039,10 +1050,48 @@ async function clearHistory() {
 async function clearCookies() {
   if (await confirmBox('Clear cookies and site data?', 'You will be signed out of every site in the engine, unsaved downloads are deleted, and open regular and private pages will close.', 'Clear cookies')) engine.send('wipe');
 }
+
+// ---------- auto-clear: away means Skerry is closed or in the background ----------
+
+/** Deletes what this device remembers. Bookmarks and settings stay. */
+function clearLocal() {
+  history = [];
+  store.remove('history');
+  engine.files.clear();
+  removeTabs((t) => t.mode !== 'onion');
+  saveTabs();
+  toast('You were away, so Skerry cleared your history and site logins.');
+}
+
+function checkAway() {
+  const seen = store.get('seen', 0);
+  const minutes = Number(settings.autoClear);
+  if (minutes && seen && Date.now() - seen > minutes * 60_000) {
+    clearLocal();
+    store.remove('seen');
+  }
+  if (minutes && document.visibilityState === 'visible') { store.set('seen', Date.now()); engine.send('here'); }
+}
+setInterval(checkAway, 20_000);
+document.addEventListener('visibilitychange', checkAway);
+
+/** The engine keeps its own copy of the choice and decides by itself when to clear logins.
+    It may be used from several devices, and it has to clear while Skerry is closed. */
+function sendAutoClear() {
+  setSetting('autoClearUnsent', !engine.ready);
+  store.remove('seen');
+  checkAway();
+  engine.send('autoClear', { minutes: Number(settings.autoClear) });
+}
+function syncAutoClear(onEngine) {
+  if (settings.autoClearUnsent || (onEngine === null && settings.autoClear !== '0')) return sendAutoClear();
+  if (Number.isFinite(onEngine) && String(onEngine) !== settings.autoClear) setSetting('autoClear', String(onEngine));
+}
+
 async function resetAll() {
   if (!await confirmBox('Reset Skerry?', 'This deletes your settings, bookmarks, history and saved engine connection from this browser.', 'Reset')) return;
   engine.disconnect();
-  for (const key of ['settings', 'bookmarks', 'history', 'tabs', 'token', 'photo']) store.remove(key);
+  for (const key of ['settings', 'bookmarks', 'history', 'tabs', 'token', 'photo', 'seen']) store.remove(key);
   location.reload();
 }
 
@@ -1536,6 +1585,27 @@ function connectTo(url, token, keep) {
   engine.connect(url, token);
 }
 
+// ---------- a new access token ----------
+
+async function renewToken() {
+  if (await confirmBox('Get a new token?', 'The old token stops working straight away. This device switches to the new one by itself. Your other devices need a new link. Your friends’ links keep working.', 'Get new token')) engine.send('renewToken');
+}
+
+async function tokenRenewed(token) {
+  const kept = !!store.get('token', '');
+  engine.secret = token;
+  try { sessionStorage.setItem('skerry.token', token); } catch { /* storage is off */ }
+  if (kept) store.set('token', token);
+  const link = `${engine.url}/#token=${encodeURIComponent(token)}`;
+  // The token is not shown, so a screenshot of this box gives nothing away.
+  const copy = () => copyText(link).then((ok) => ok && toast('Link copied. Open it only on your own devices.'));
+  await modal('Your token was changed', [
+    h('p', {}, 'The old one no longer works, and this device is already using the new one.'),
+    h('p', { className: 'soft' }, 'To use Skerry on another device of yours, copy a sign-in link and open it there. It works like a password, so never send it to anyone.'),
+    h('button', { type: 'button', className: 'btn', onclick: copy }, 'Copy link for my other device'),
+  ], [['Done', true, 'main']]);
+}
+
 // ---------- friends (only the owner of the engine sees this) ----------
 
 const peopleRows = () => engine.people.map((p) => h('div', { className: 'row' },
@@ -1678,6 +1748,7 @@ let sameOriginEngine = false;
 
 async function start() {
   applySettings();
+  checkAway();
   const saved = settings.restoreTabs ? store.get('tabs', null) : null;
   for (const t of saved?.list || []) {
     if (t.view === 'web' ? /^https?:/.test(t.url) : t.view in PAGES) {

@@ -9,7 +9,7 @@
 // never stored and never passed on to websites.
 
 import { randomBytes } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -48,6 +48,12 @@ export function readConfig(env = process.env) {
   };
 }
 
+function saveToken(config, token) {
+  const file = path.join(config.dataDir, 'token');
+  writeFileSync(`${file}.new`, token, { mode: 0o600 });
+  renameSync(`${file}.new`, file);
+}
+
 function loadToken(config) {
   if (config.token) {
     if (config.token.length < 16) throw new Error('ACCESS_TOKEN must be at least 16 characters long.');
@@ -57,14 +63,14 @@ function loadToken(config) {
   if (existsSync(file)) return readFileSync(file, 'utf8').trim();
   mkdirSync(config.dataDir, { recursive: true });
   const token = randomBytes(24).toString('base64url');
-  writeFileSync(file, token, { mode: 0o600 });
+  saveToken(config, token);
   return token;
 }
 
 export async function createSkerry(config, hooks = {}) {
   const log = hooks.log || ((m) => console.log(m));
   mkdirSync(config.dataDir, { recursive: true });
-  const token = loadToken(config);
+  let token = loadToken(config);
   const people = new People(config.dataDir, token);
   // Skipped only if you allow private addresses or bring your own proxy.
   const ownProxy = config.extraArgs.some((a) => a.startsWith('--proxy-server'));
@@ -104,6 +110,14 @@ export async function createSkerry(config, hooks = {}) {
   const listPeople = () => ({ t: 'people', list: people.guests.map(({ id, name }) => ({ id, name, online: !!sessions.get(id)?.connected })) });
   const ownerOnly = {
     people: () => listPeople(),
+    renewToken() {
+      if (config.token) throw new Error('This token is set by Skerry Manager or the ACCESS_TOKEN setting. Change it there.');
+      const next = randomBytes(24).toString('base64url');
+      saveToken(config, next);           // first, so a failed write leaves the old token working
+      token = next;
+      people.renewOwner(token);
+      return { t: 'renewed', token };
+    },
     invite: ({ name }) => { const { token: secret, name: clean } = people.add(name); return [{ t: 'invited', name: clean, token: secret }, listPeople()]; },
     async uninvite({ person }) {
       if (!people.remove(String(person))) return listPeople();
@@ -268,7 +282,7 @@ export async function createSkerry(config, hooks = {}) {
         if (ws.readyState !== 1 || session) return;
         person = found;
         session = sessionOf(found);
-        await session.attach(ws, { owner: found.owner, name: found.owner ? '' : found.name });
+        await session.attach(ws, { owner: found.owner, name: found.owner ? '' : found.name, canRenew: found.owner && !config.token });
       } catch (e) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'error', message: e.message })); }
     });
   }
@@ -283,7 +297,7 @@ export async function createSkerry(config, hooks = {}) {
   }
 
   return {
-    token,
+    get token() { return token; },
     port: server.address().port,
     async close() {
       for (const ws of sockets.clients) ws.terminate();
