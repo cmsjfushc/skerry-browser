@@ -5,9 +5,9 @@ A modern web browser that runs in a web page. It has two parts:
 | Part | What it is | Where it runs |
 | --- | --- | --- |
 | **Frontend** | Tabs, address bar, bookmarks, history, settings, new-tab page. Plain HTML, CSS and JavaScript. | GitHub Pages, or any web host |
-| **Engine** | Real Chromium. It opens the websites and sends picture and sound to the frontend. It can also browse through Tor. | GitHub Codespaces, your computer, or a server |
+| **Engine** | Real Chromium. It opens the websites and sends picture and sound to the frontend. | GitHub Codespaces, your computer, or a server |
 
-GitHub Pages only hosts files. It cannot run Chromium or Tor, which is why the engine is separate.
+GitHub Pages only hosts files. It cannot run Chromium, which is why the engine is separate.
 
 | | Frontend only | With the engine |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ GitHub Pages only hosts files. It cannot run Chromium or Tor, which is why the e
 | Google, YouTube, GitHub and similar | Open in a normal tab | Open inside Skerry |
 | Sound, downloads, uploads | Handled by your own browser | Yes |
 | Private tabs with separate cookies | Partly | Yes |
-| Onion Mode | No | Yes, if the host allows Tor |
+| VPN | No | Yes, with a file from a VPN company |
 
 ## Files
 
@@ -36,7 +36,8 @@ backend/
   people.js             who is invited
   engine.js             controls Chromium: tabs, picture, sound, input, downloads
   guard.js              keeps browsing away from private network addresses
-  tor.js                starts Tor and reports its progress
+  vpn.js, get-vpn.js    the optional VPN
+  away.js               auto-clear when you are away
   page-script.js        makes dropdown lists work in a streamed page
   test.js               automated tests
   start.sh, Dockerfile, package.json, package-lock.json
@@ -103,7 +104,7 @@ Open the link shown in the log.
 You need Node.js 20 or newer. On Debian:
 
 ```bash
-sudo apt install chromium chromium-sandbox xvfb pulseaudio pulseaudio-utils tor
+sudo apt install chromium chromium-sandbox xvfb pulseaudio pulseaudio-utils
 cd backend
 npm ci
 npm start
@@ -134,7 +135,7 @@ You run one engine and your friends open a link. They need no GitHub account and
 2. In Skerry open the **menu**, then **Invite a friend**. Type their name and send them the link it makes.
 3. To see or remove people, open **Settings**, then **Friends**.
 
-Everyone gets a separate Chromium with their own tabs, logins, downloads and Onion Mode. Before you invite anyone, know that:
+Everyone gets a separate Chromium with their own tabs, logins and downloads. Before you invite anyone, know that:
 
 - **The engine must be running** while they use it, and it uses *your* Codespaces hours.
 - **Websites see your engine's address** for everything your friends do. Only invite people you trust.
@@ -169,10 +170,9 @@ Set these as environment variables, or in a `.env` file next to `docker-compose.
 | `ALLOWED_ORIGINS` | Websites that may connect, separated by commas | Any, with the token |
 | `PORT`, `HOST` | Where the engine listens | `8080`, `0.0.0.0` |
 | `DATA_DIR` | Where cookies and downloads are kept | `backend/data` |
-| `TOR_SOCKS` | Use a Tor you already run, e.g. `127.0.0.1:9050` | Starts its own Tor |
 | `IDLE_MINUTES` | Closes Chromium after nobody is connected | `15` |
 | `MAX_PEOPLE` | How many browsers may run at once | `3` |
-| `CHROMIUM_PATH`, `CHROMIUM_ARGS` | Another Chromium, or extra flags (flags are ignored in Onion Mode) | |
+| `CHROMIUM_PATH`, `CHROMIUM_ARGS` | Another Chromium, or extra flags | |
 | `ALLOW_PRIVATE_NETWORK` | `1` allows typing addresses such as `localhost` | Off |
 | `CHROMIUM_NO_SANDBOX` | See “Sandbox” | Off |
 
@@ -185,35 +185,7 @@ Web games run on the engine, for example the free official [Minecraft Classic](h
 - **On a computer:** your mouse is captured. Press **Esc** to get it back.
 - **On a phone:** buttons appear. Drag to look, tap to click, hold to dig. Turn the phone sideways. **Leave** gives control back.
 
-3D is drawn by the engine's processor, not a graphics card, so expect a low frame rate in bigger games. If it is slow, choose **Settings > Picture quality > Low** and make the window smaller. 3D is off in Onion Mode, because it would make you easier to recognise.
-
-## Onion Mode
-
-Press **Onion off** in the toolbar and turn on the switch. Skerry then:
-
-1. starts Tor on the engine and shows its real progress,
-2. starts a **second, separate Chromium** whose only route out is Tor, name lookups included,
-3. loads the Tor Project's own checker in that Chromium,
-4. says **Onion on** only if the checker confirms Tor.
-
-If any step fails, Onion Mode stays off and nothing opens. It never falls back to a normal connection. Turning it off, or choosing **New identity**, deletes everything from that session. WebRTC is removed because it can reveal real addresses.
-
-> **Not yet tested with real Tor.** Onion Mode has been tested with a stand-in proxy: the traffic goes through the proxy, and the failure cases stay closed. The network where it was built blocks Tor, so a real Tor connection and a real .onion site have **not** been tested. Do this yourself first:
->
-> 1. Turn on Onion Mode and wait for **Onion on**.
-> 2. Open **Tor check** on the new-tab page. It must congratulate you.
-> 3. Open the **DuckDuckGo** onion shortcut.
->
-> If Tor stops at a low percentage, the engine's host blocks it. Use another host.
-
-The Onion new-tab page has its own shortcuts: **Onion list**, **Ahmia** and **Onion Search** (search engines) for finding sites, plus news, mail and Tor Project sites. Use **Add** for your own, and right-click or long-press one to edit or remove it. Shortcuts you add are saved on your device. Only copy onion addresses from a site you trust, because fakes are common. Onion Search describes itself as uncensored, so its results can include scams and illegal sites.
-
-**Know the limits:**
-
-- This is not Tor Browser. Sites may recognise its unusual fingerprint. If your safety depends on anonymity, use [Tor Browser](https://www.torproject.org/download/).
-- Whoever controls the engine can see what you do. Only use your own.
-- Your connection *to* the engine is not through Tor. The engine's host sees your IP address. The sites you visit do not.
-- Signing in to an account tells that site who you are.
+3D is drawn by the engine's processor, not a graphics card, so expect a low frame rate in bigger games. If it is slow, choose **Settings > Picture quality > Low** and make the window smaller.
 
 ## VPN
 
@@ -223,10 +195,9 @@ The Onion new-tab page has its own shortcuts: **Onion list**, **Ahmia** and **On
 2. In Skerry open **Settings → VPN → Set up**, choose the file and press **Connect**.
 3. Wait for **Connected**. Skerry shows it only after a website, asked through the tunnel, reports a different address from your engine's own.
 
-If the VPN stops, pages stop loading. They never go around it, also after a restart. Website names are looked up inside the tunnel. To compare addresses, Skerry asks check.torproject.org (or api.ipify.org) once through the VPN and once without it.
+If the VPN stops, pages stop loading. They never go around it, also after a restart. Website names are looked up inside the tunnel. To compare addresses, Skerry asks api.ipify.org (or ipinfo.io) once through the VPN and once without it.
 
 - The VPN company can see which sites are visited, and your own address.
-- Onion Mode uses Tor, not the VPN.
 - It covers Skerry only, not the rest of the computer, and not pages you open outside Skerry.
 - The tunnel is [wireproxy](https://github.com/windtf/wireproxy) (ISC licence), downloaded during setup.
 
@@ -274,4 +245,4 @@ cd backend
 npm test
 ```
 
-The tests use a small local website and cover links, typing, dropdowns, pop-ups, sound, downloads, uploads, private tabs, clearing data, invited friends, private addresses and Onion Mode's fail-closed behaviour. They need the packages from option C.
+The tests use a small local website and cover links, typing, dropdowns, pop-ups, sound, downloads, uploads, private tabs, clearing data, invited friends, private addresses and the VPN's fail-closed behaviour. They need the packages from option C.

@@ -21,11 +21,10 @@ const PAGE = `<!doctype html><title>Home page</title><style>*{margin:0}a,input,s
 <button style="top:200px" onclick="const c=new AudioContext(),o=c.createOscillator();o.connect(c.destination);o.start()">beep</button>
 <a href="/file" style="top:240px">file</a><input type=file style="top:280px" onchange="document.title='file '+files[0].name">`;
 
-let site, base, app, ws, dir, proxy, torLike = false;
+let site, base, app, ws, dir;
 const seen = [];
 const trackerSaw = [];
 const waiting = [];
-const proxySockets = new Set();
 const send = (t, m = {}) => ws.send(JSON.stringify({ t, ...m }));
 function until(match, ms = 5000) {
   const hit = seen.find(match);
@@ -57,7 +56,6 @@ const connect = (token, inbox) => new Promise((resolve) => {
 before(async () => {
   site = http.createServer((req, res) => {
     if (req.url === '/file') { res.setHeader('Content-Disposition', 'attachment; filename="hello.txt"'); return res.end('hello'); }
-    if (req.url === '/torcheck') return res.end(JSON.stringify({ IsTor: torLike, IP: '192.0.2.1' }));
     if (req.url.startsWith('/tracker')) { trackerSaw.push(req.headers.cookie || 'none'); res.setHeader('Set-Cookie', 'track=1; Max-Age=999'); res.setHeader('Content-Type', 'text/html'); return res.end('t'); }
     if (req.url.startsWith('/embeds')) { const t = decodeURIComponent(req.url.split('?')[1]); res.setHeader('Content-Type', 'text/html'); return res.end(`<iframe id=f src="${t}"></iframe><script>let n=0;f.onload=()=>{if(++n===1)f.src="${t}?2";else document.title='embeds done'}</script>`); }
     if (req.url.startsWith('/cookie')) { const had = req.headers.cookie || 'none'; res.setHeader('Set-Cookie', 'a=1; Max-Age=999'); res.setHeader('Content-Type', 'text/html'); return res.end(`<title>${req.url} ${had}</title>`); }
@@ -66,39 +64,23 @@ before(async () => {
   }).listen(0, '127.0.0.1');
   await new Promise((r) => site.once('listening', r));
   base = `http://127.0.0.1:${site.address().port}`;
-  // A tiny SOCKS5 proxy that stands in for Tor. It proves traffic goes through the proxy;
-  // it does NOT prove that real Tor works.
-  proxy = net.createServer((c) => {
-    proxySockets.add(c);
-    c.on('error', () => {});
-    c.once('data', () => {
-      c.write(Buffer.from([5, 0]));
-      c.once('data', () => {
-        proxy.used = (proxy.used || 0) + 1;
-        const up = net.connect(site.address().port, '127.0.0.1', () => { c.write(Buffer.from([5, 0, 0, 1, 0, 0, 0, 0, 0, 0])); c.pipe(up).pipe(c); });
-        proxySockets.add(up);
-        up.on('error', () => c.destroy());
-      });
-    });
-  }).listen(0, '127.0.0.1');
-  await new Promise((r) => proxy.once('listening', r));
   dir = mkdtempSync(path.join(os.tmpdir(), 'skerry-test-'));
   app = await createSkerry(
-    { ...readConfig(), port: 0, host: '127.0.0.1', dataDir: dir, token: '', allowPrivateNetwork: true, torSocks: `127.0.0.1:${proxy.address().port}` },
-    { torCheckUrl: 'http://check.test/torcheck', log: () => {} },
+    { ...readConfig(), port: 0, host: '127.0.0.1', dataDir: dir, token: '', allowPrivateNetwork: true },
+    { log: () => {} },
   );
   ({ s: ws } = await connect(app.token));
   send('view', { width: 800, height: 600, dpr: 1, zoom: 1, quality: 'medium' });
 }, { timeout: 30000 });
 
-after(async () => { await app?.close(); site?.close(); site?.closeAllConnections(); proxy?.close(); for (const s of proxySockets) s.destroy(); rmSync(dir, { recursive: true, force: true }); });
+after(async () => { await app?.close(); site?.close(); site?.closeAllConnections(); rmSync(dir, { recursive: true, force: true }); });
 
 test('unsafe addresses are refused', () => {
   for (const bad of ['file:///etc/passwd', 'chrome://settings', 'javascript:1', 'http://localhost/', 'http://127.1/', 'http://169.254.169.254/', 'http://[::1]/', 'http://10.0.0.1/']) {
-    assert.throws(() => checkUrl(bad, 'regular'), bad);
+    assert.throws(() => checkUrl(bad), bad);
   }
-  assert.throws(() => checkUrl('http://abc.onion/', 'regular'), /Onion Mode/);
-  assert.equal(checkUrl('http://abc.onion/', 'onion'), 'http://abc.onion/');
+  assert.throws(() => checkUrl('http://abc.onion/'), /does not open/);
+  assert.equal(checkUrl('http://example.com/'), 'http://example.com/');
 });
 
 test('a wrong token is rejected', async () => assert.equal((await connect('nope')).code, 4003));
@@ -191,22 +173,6 @@ test('private tabs do not share cookies with regular tabs', async () => {
   assert.equal(await visit('p2', 'private'), 'cookie none');
 });
 
-test('Onion Mode fails closed, and only connects when the check says Tor', async () => {
-  send('open', { id: 'o', mode: 'onion', url: 'http://abc.onion/' });
-  await until((m) => m.t === 'error' && /not connected/.test(m.message));
-  send('onion', { on: true });
-  await until((m) => m.t === 'onion' && m.state === 'error' && /NOT a Tor/.test(m.message));
-  forget(); torLike = true;
-  send('onion', { on: true });
-  await until((m) => m.t === 'onion' && m.state === 'connected');
-  const before = proxy.used;
-  send('open', { id: 'o', mode: 'onion', url: 'http://abc.onion/' });
-  await until((m) => m.tab?.id === 'o' && m.tab.title === 'Home page');
-  assert.ok(proxy.used > before, 'the page went through the proxy');
-  forget(); send('onion', { on: false });
-  await until((m) => m.t === 'reset' && m.mode === 'onion');
-});
-
 test('clearing site data removes cookies', async () => {
   forget(); send('wipe');
   await until((m) => m.t === 'wiped');
@@ -279,7 +245,7 @@ test('private addresses are blocked however they are reached', async () => {
 
 test('logins are cleared when someone is away, and not while they are here', async () => {
   const folder = mkdtempSync(path.join(os.tmpdir(), 'skerry-away-'));
-  const make = () => createSession({ dataDir: folder, torPort: 9099, config: { ...readConfig({}), noSandbox: true }, hooks: { awayMinute: 100 }, guard: '', newTicket: () => '', log() {} });
+  const make = () => createSession({ dataDir: folder, config: { ...readConfig({}), noSandbox: true }, hooks: { awayMinute: 100 }, guard: '', newTicket: () => '', log() {} });
   const fake = () => { const got = []; return { readyState: 1, bufferedAmount: 0, got, close() {}, send(d) { if (typeof d === 'string') got.push(JSON.parse(d)); } }; };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const mark = path.join(folder, 'regular-profile', 'login');

@@ -37,12 +37,3 @@ export function pageScript() {
   // The native right-click menu would also be invisible. The frontend has its own.
   addEventListener('contextmenu', (e) => e.preventDefault(), true);
 }
-
-// Extra script for Onion Mode only: WebRTC is the classic way a page can learn a real
-// IP address behind a proxy, so it is removed completely.
-export function noWebRTC() {
-  for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel']) {
-    try { delete window[name]; } catch { /* already gone */ }
-    Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
-  }
-}

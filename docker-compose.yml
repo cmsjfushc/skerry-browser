@@ -16,7 +16,6 @@ services:
     environment:
       ACCESS_TOKEN: ${ACCESS_TOKEN:-}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
-      TOR_SOCKS: ${TOR_SOCKS:-}
       MAX_PEOPLE: ${MAX_PEOPLE:-3}
 
   # Optional: gives Skerry a temporary public https address through Cloudflare, for friends.

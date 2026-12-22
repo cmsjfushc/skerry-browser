@@ -2,8 +2,7 @@
 //
 //   1. Serves the frontend, so one address gives you the whole browser.
 //   2. Runs real Chromium and streams picture + sound to the frontend over a WebSocket.
-//   3. Runs a second, separate Chromium through Tor for Onion Mode, on request.
-//   4. Gives everyone the owner invites a separate browser of their own.
+//   3. Gives everyone the owner invites a separate browser of their own.
 //
 // Every connection must know the access token. Visitors' IP addresses are never logged,
 // never stored and never passed on to websites.
@@ -43,7 +42,6 @@ export function readConfig(env = process.env) {
     noSandbox: on(env.CHROMIUM_NO_SANDBOX),
     extraArgs: (env.CHROMIUM_ARGS || '').split(/\s+/).filter(Boolean),
     allowPrivateNetwork: on(env.ALLOW_PRIVATE_NETWORK),
-    torSocks: env.TOR_SOCKS || '',
     idleMinutes: Number(env.IDLE_MINUTES || 15),
     maxPeople: Number(env.MAX_PEOPLE || 3),
   };
@@ -79,7 +77,6 @@ export async function createSkerry(config, hooks = {}) {
   const guard = vpn && await startGuard(vpn);
   const tickets = new Map();       // one-time links for downloads and uploads
   const sessions = new Map();      // person id -> that person's own browser
-  let torPort = 9052;
   vpn?.on('change', () => { for (const session of sessions.values()) session.send(vpn.describe()); });
   if (vpn?.enabled) vpn.start();
 
@@ -94,7 +91,7 @@ export async function createSkerry(config, hooks = {}) {
   function sessionOf(person) {
     if (!sessions.has(person.id)) {
       sessions.set(person.id, createSession({
-        dataDir: folderOf(person), torPort: torPort++, config, hooks, guard: guard?.address || '', connect: guard?.connect, vpn, newTicket, log,
+        dataDir: folderOf(person), config, hooks, guard: guard?.address || '', connect: guard?.connect, vpn, newTicket, log,
       }));
     }
     return sessions.get(person.id);

@@ -6,11 +6,11 @@ port="${PORT:-8080}"
 running() { curl -fs --max-time 2 "http://127.0.0.1:$port/api/health" 2>/dev/null | grep -q skerry-engine; }
 
 install_missing() {
-  if ! command -v Xvfb >/dev/null || ! command -v pulseaudio >/dev/null || ! command -v tor >/dev/null \
+  if ! command -v Xvfb >/dev/null || ! command -v pulseaudio >/dev/null \
      || ! { command -v chromium || command -v google-chrome || [ -n "$CHROMIUM_PATH" ] || [ -e /opt/pw-browsers/chromium ]; } >/dev/null; then
-    echo "Installing Chromium, sound and Tor. This takes a few minutes..."
+    echo "Installing Chromium and sound. This takes a few minutes..."
     sudo apt-get update || echo "Some package lists could not be refreshed. Carrying on."
-    sudo apt-get install -y --no-install-recommends chromium chromium-sandbox xvfb pulseaudio pulseaudio-utils tor \
+    sudo apt-get install -y --no-install-recommends chromium chromium-sandbox xvfb pulseaudio pulseaudio-utils \
       fonts-liberation fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji || return 1
   fi
   [ -d node_modules/ws ] && [ -d node_modules/puppeteer-core ] || npm ci --omit=dev || return 1

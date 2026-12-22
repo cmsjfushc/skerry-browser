@@ -2,8 +2,7 @@
 
    Pages can be shown in two ways:
    - ENGINE:   real Chromium running on your own server (see backend/). Any website, with sound.
-   - EMBEDDED: an <iframe>, used when no engine is connected. Many websites forbid this.
-   Onion Mode only ever uses the engine. It never falls back to an ordinary connection. */
+   - EMBEDDED: an <iframe>, used when no engine is connected. Many websites forbid this. */
 'use strict';
 
 // ===================================================================== helpers
@@ -52,9 +51,6 @@ function toast(message) {
 }
 
 const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
-/** Onion Mode has its own shortcuts, kept apart from the regular ones. */
-const shortcutKey = (mode) => (mode === 'onion' ? 'onionShortcuts' : 'shortcuts');
-const isOnion = (url) => hostOf(url).endsWith('.onion');
 
 function badge(url, image, name) {
   if (image && /^data:image\//.test(image)) return h('span', { className: 'badge' }, h('img', { src: image, alt: '' }));
@@ -82,31 +78,14 @@ const DEFAULTS = {
     { title: 'GitHub', url: 'https://github.com/' },
     { title: 'Reddit', url: 'https://www.reddit.com/' },
     { title: 'Archive', url: 'https://archive.org/' },
-    { title: 'Onion Search', url: 'https://onionsearchengine.com/' },
-  ],
-  // Official addresses, from each project itself or github.com/alecmuffett/real-world-onion-sites.
-  // Copy them exactly: a look-alike onion address is a different, usually fake, site.
-  onionShortcuts: [
-    { title: 'Tor check', url: 'https://check.torproject.org/' },
-    { title: 'Onion list', url: 'https://github.com/alecmuffett/real-world-onion-sites' },
-    { title: 'Ahmia', url: 'http://juhanurmihxlp77nkq76byazcldy2hlmovfu2epvl5ankdibsot4csyd.onion/' },
-    { title: 'Onion Search', url: 'https://onionsearchengine.com/' },
-    { title: 'DuckDuckGo', url: 'https://duckduckgogg42xjoc72x3sjasowoarfbgcmvfimaftt6twagswzczad.onion/' },
-    { title: 'BBC News', url: 'https://www.bbcnewsd73hkzno2ini43t4gblxvycyac5aw4gnv7t2rccijh7745uqd.onion/' },
-    { title: 'NY Times', url: 'https://www.nytimesn7cgmftshazwhfgzm37qxb44r64ytbb2dj3x62d2lljsciiyd.onion/' },
-    { title: 'Guardian', url: 'https://www.guardian2zotagl6tmjucg3lrhxdk4dw3lhbqnkvvkywawy3oqfoprid.onion/' },
-    { title: 'ProPublica', url: 'https://p53lf57qovyuvwsc6xnrppyply3vtqm7l6pcobkmyqsiofyeznfu5uqd.onion/' },
-    { title: 'Proton Mail', url: 'https://protonmailrmez3lotccipshtkleegetolb73fuirgj7r4o4vfu7ozyd.onion/' },
-    { title: 'Tor Project', url: 'http://2gzyxa5ihm7nsggfxnu52rck2vv4rvmdlkiu3zzui5du4xyclen53wid.onion/' },
   ],
 };
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const savedSettings = store.get('settings', {});
-// Earlier versions also saved the built-in lists, which would hide shortcuts added since.
-for (const key of ['shortcuts', 'onionShortcuts']) {
-  if (same(savedSettings[key], DEFAULTS[key].filter((s) => s.title !== 'Onion Search'))) delete savedSettings[key];
-}
+// Left over from versions that had Onion Mode.
+delete savedSettings.onionShortcuts;
+if (savedSettings.shortcuts) savedSettings.shortcuts = savedSettings.shortcuts.filter((s) => !/^https?:\/\/(www\.)?onionsearchengine\.com/.test(s.url));
 const settings = { ...DEFAULTS, ...savedSettings };
 let bookmarks = store.get('bookmarks', []);
 let history = store.get('history', []);
@@ -140,7 +119,6 @@ function remember(tab) {
 
 const engine = {
   state: 'none',        // none, connecting, ready, denied, lost, elsewhere, full
-  onion: { state: 'off' },
   files: new Map(),
   owner: false, people: [],
   socket: null, retry: 0, timer: null, asks: new Map(),
@@ -178,7 +156,6 @@ const engine = {
     socket.onopen = () => socket.send(JSON.stringify({ t: 'hello', token }));
     socket.onmessage = (e) => (typeof e.data === 'string' ? receive(JSON.parse(e.data)) : receiveBinary(e.data));
     socket.onclose = (e) => {
-      this.onion = { state: 'off' };
       this.vpn = null;
       if (e.code === 4003) return this.setState('denied');
       if (e.code === 4000) return this.setState('elsewhere');
@@ -193,7 +170,6 @@ const engine = {
     if (this.socket) { this.socket.onclose = null; this.socket.close(); this.socket = null; }
     sessionStorage.removeItem('skerry.token');
     store.remove('token');
-    this.onion = { state: 'off' };
     setSetting('engineUrl', '');
     this.setState('none');
   },
@@ -215,7 +191,6 @@ function receive(m) {
   switch (m.t) {
     case 'welcome': {
       engine.retry = 0;
-      engine.onion = m.onion;
       engine.files = new Map(m.files.map((f) => [f.id, f]));
       engine.hasSound = m.audio;
       engine.state = 'ready';
@@ -253,9 +228,8 @@ function receive(m) {
     }
     case 'closed': if (findTab(m.id)) closeTab(findTab(m.id), true); break;
     case 'reset':
-      for (const tab of tabs.filter((t) => (m.mode === 'onion') === (t.mode === 'onion'))) tab.remote = false;
-      if (m.mode === 'onion') removeTabs((t) => t.mode === 'onion');
-      else if (currentTab()?.view === 'web') showHome(currentTab());
+      for (const tab of tabs) tab.remote = false;
+      if (currentTab()?.view === 'web') showHome(currentTab());
       break;
     case 'people': engine.people = m.list; drawPeople(); break;
     case 'cleared': clearLocal(); break;
@@ -263,7 +237,6 @@ function receive(m) {
     case 'renewed': tokenRenewed(m.token); break;
     case 'invited': showInvite(m.name, m.token); break;
     case 'wiped': engine.files.clear(); if (currentTab()?.view === 'downloads') renderPage(); toast('Cookies, cache and site logins were deleted from the engine.'); break;
-    case 'onion': onionChanged(m); break;
     case 'download': {
       const before = engine.files.get(m.file.id);
       engine.files.set(m.file.id, m.file);
@@ -376,8 +349,8 @@ new ResizeObserver(() => { clearTimeout(resizeTimer); resizeTimer = setTimeout(v
 
 const tabs = [];
 let currentMode = 'regular';
-const current = { regular: null, private: null, onion: null };   // selected tab of each mode
-const MODE_NAMES = { regular: 'Skerry', private: 'Private', onion: 'Onion' };
+const current = { regular: null, private: null };   // selected tab of each mode
+const MODE_NAMES = { regular: 'Skerry', private: 'Private' };
 
 const findTab = (id) => tabs.find((t) => t.id === id);
 const modeTabs = (mode = currentMode) => tabs.filter((t) => t.mode === mode);
@@ -449,12 +422,12 @@ function closeTab(tab, byEngine = false) {
 function removeTabs(match) {
   for (const tab of tabs.filter(match)) { tab.frame?.remove(); tabs.splice(tabs.indexOf(tab), 1); }
   for (const mode of Object.keys(current)) if (!findTab(current[mode])) current[mode] = modeTabs(mode)[0]?.id || null;
-  if (currentTab()) showTab(currentTab()); else switchMode(currentMode === 'onion' ? 'onion' : 'regular');
+  if (currentTab()) showTab(currentTab()); else switchMode('regular');
 }
 
 function saveTabs() {
   if (!settings.restoreTabs) return store.remove('tabs');
-  // Private and Onion tabs are never written to disk.
+  // Private tabs are never written to disk.
   store.set('tabs', {
     current: current.regular,
     list: modeTabs('regular').map(({ id, url, title, view }) => ({ id, url, title, view })),
@@ -471,10 +444,10 @@ function understand(text, mode) {
   const looksLikeAddress = !/\s/.test(text)
     && /^(localhost|\[[\da-f:]+\]|(\d{1,3}\.){3}\d{1,3}|([\p{L}\d_-]+\.)+[\p{L}][\p{L}\d-]+)\.?(:\d+)?([/?#].*)?$/iu.test(text);
   if (looksLikeAddress) {
-    const plain = /^(localhost|[\d.]+)([:/]|$)/.test(text) || /\.onion\.?([:/?#]|$)/i.test(text);
+    const plain = /^(localhost|[\d.]+)([:/]|$)/.test(text);
     try { return { url: new URL(`${plain ? 'http' : 'https'}://${text}`).href }; } catch { /* search for it */ }
   }
-  const search = SEARCH[mode === 'onion' ? 'duckduckgo' : settings.search];
+  const search = SEARCH[settings.search];
   return { url: search.url + encodeURIComponent(text), search: true };
 }
 
@@ -484,15 +457,7 @@ async function go(text, tab = currentTab()) {
   if (!text.trim()) return;
   const target = understand(text, tab.mode);
   if (target.page) return openPage(target.page, tab);
-  if (isOnion(target.url) && tab.mode !== 'onion') {
-    const yes = await confirmBox('Open in Onion Mode?', 'This is a .onion address. It only exists on the Tor network, so a normal tab cannot open it.', 'Use Onion Mode');
-    if (yes) { switchMode('onion', false); newTab('onion', target.url); }
-    return;
-  }
-  if (tab.mode === 'onion' && engine.onion.state !== 'connected') {
-    toast('Onion Mode is not connected, so nothing was opened.');
-    return openOnionPanel();
-  }
+  if (hostOf(target.url).endsWith('.onion')) return toast('Skerry does not open .onion addresses.');
   tab.url = target.url;
   tab.title = '';
   tab.icon = '';
@@ -582,7 +547,7 @@ function embed(tab) {
   tab.frame?.remove();
   tab.frame = null;
   tab.title = hostOf(tab.url);
-  if (tab.mode === 'onion' || cannotEmbed(tab.url)) { tab.loading = false; return; }
+  if (cannotEmbed(tab.url)) { tab.loading = false; return; }
   tab.loading = true;
   const frame = h('iframe', {
     title: tab.title, hidden: tab !== currentTab(), allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture',
@@ -708,18 +673,12 @@ function renderToolbar() {
   star.title = saved ? 'Edit bookmark (Ctrl+D)' : 'Bookmark this page (Ctrl+D)';
   $('#keyboard-button').disabled = !usesEngine(tab);
 
-  const chip = $('#onion-chip');
-  const o = engine.onion;
-  chip.dataset.state = o.state;
-  $('#onion-text').textContent = { off: 'Onion off', starting: `Onion ${o.progress ?? 0}%`, verifying: 'Checking Tor', connected: 'Onion on', error: 'Onion failed' }[o.state];
-  chip.setAttribute('aria-label', `Onion Mode: ${$('#onion-text').textContent}`);
 }
 
 /** Only claims what is actually known about the connection. */
 function siteSecurity(tab) {
   if (tab.view !== 'web') return { icon: 'search', title: 'Search or enter address' };
   const https = tab.url.startsWith('https:');
-  if (tab.mode === 'onion' && isOnion(tab.url)) return { icon: 'onion', level: 'good', title: 'Onion site', text: 'Tor encrypts this connection from the engine all the way to the onion site.' };
   if (usesEngine(tab)) {
     if (tab.security?.secure && https) {
       const c = tab.security;
@@ -744,7 +703,7 @@ function renderNotice(tab) {
     content = ['warn', 'The engine refused the access token.', h('button', { className: 'small', onclick: connectDialog }, 'Enter token')];
   } else if (engine.state === 'lost') {
     content = ['engine', 'Lost the connection to your engine. Trying again…', h('button', { className: 'small', onclick: () => engine.disconnect() }, 'Work without it')];
-  } else if (engine.ready && tab.mode !== 'onion' && tab.view === 'web' && ['starting', 'error'].includes(engine.vpn?.state)) {
+  } else if (engine.ready && tab.view === 'web' && ['starting', 'error'].includes(engine.vpn?.state)) {
     content = ['warn', engine.vpn.state === 'starting' ? 'The VPN is connecting. Pages load once it is ready.' : 'The VPN is not connected, so pages are blocked to hide your address.', h('button', { className: 'small', onclick: () => openPage('settings') }, 'VPN settings')];
   } else if (tab.view === 'web' && tab.frame) {
     content = ['info', 'Embedded page. If it stays blank, the site does not allow embedding.', h('button', { className: 'small', onclick: () => openOutside(tab.url) }, 'Open outside')];
@@ -761,11 +720,6 @@ function renderPage() {
   if (['connecting', 'lost'].includes(engine.state)) {
     return page.replaceChildren(h('div', { className: 'card-page' }, h('span', { className: 'spinner' }), h('p', { className: 'soft' }, engineText())));
   }
-  if (tab.mode === 'onion') {
-    return page.replaceChildren(h('div', { className: 'card-page' }, icon('onion'), h('h1', {}, 'Onion Mode is not connected'),
-      h('p', { className: 'soft' }, 'This page was not loaded. Skerry never opens Onion tabs over an ordinary connection.'),
-      h('button', { className: 'btn main', onclick: () => openOnionPanel() }, 'Connect to Tor')));
-  }
   if (!cannotEmbed(tab.url)) { embed(tab); return page.replaceChildren(); }
   page.replaceChildren(h('div', { className: 'card-page' }, icon('engine'),
     h('h1', {}, `${hostOf(tab.url)} needs the engine`),
@@ -777,7 +731,7 @@ function renderPage() {
 
 function renderBookmarksBar() {
   const bar = $('#bookmarks-bar');
-  const list = bookmarks.filter((b) => currentMode === 'onion' || !isOnion(b.url)).slice(0, 40);
+  const list = bookmarks.slice(0, 40);
   bar.hidden = !settings.bookmarksBar || !list.length;
   bar.replaceChildren(...list.map((b) => h('button', {
     title: b.url, onclick: () => go(b.url), onauxclick: (e) => { if (e.button === 1) newTab(currentMode, b.url); },
@@ -789,16 +743,16 @@ function renderBookmarksBar() {
 const PAGES = {
   home(tab) {
     const scene = tab.mode === 'regular' ? settings.scene : tab.mode;
-    const input = h('input', { type: 'text', placeholder: `Search with ${SEARCH[tab.mode === 'onion' ? 'duckduckgo' : settings.search].name} or enter address`, 'aria-label': 'Search or enter address', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, enterKeyHint: 'go' });
+    const input = h('input', { type: 'text', placeholder: `Search with ${SEARCH[settings.search].name} or enter address`, 'aria-label': 'Search or enter address', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, enterKeyHint: 'go' });
     const list = h('div', { className: 'suggest-list', role: 'listbox', hidden: true });
     const form = h('form', { onsubmit: (e) => { e.preventDefault(); if (!list.choose?.()) go(input.value); } },
       icon('search'), input, h('button', { className: 'icon go', 'aria-label': 'Go' }, icon('forward')));
     attachSuggestions(input, list);
-    const shortcuts = settings[shortcutKey(tab.mode)];
+    const shortcuts = settings.shortcuts;
     const page = h('section', { className: 'home' },
       settings.clock && tab.mode === 'regular'
         ? h('div', { className: 'clock' }, clockText())
-        : h('div', { className: 'wordmark' }, { regular: 'Skerry', private: 'Private', onion: 'Onion Mode' }[tab.mode]),
+        : h('div', { className: 'wordmark' }, { regular: 'Skerry', private: 'Private' }[tab.mode]),
       h('p', { className: 'greeting' }, greeting(tab.mode)),
       h('div', { className: 'home-search' }, form, list),
       h('div', { className: 'shortcuts' },
@@ -807,7 +761,7 @@ const PAGES = {
           oncontextmenu: (e) => { e.preventDefault(); shortcutMenu(i, e.clientX, e.clientY); },
         }, badge(s.url, '', s.title), h('span', {}, s.title))),
         tab.mode !== 'private' && h('button', { className: 'shortcut', onclick: () => editShortcut() }, h('span', { className: 'badge add' }, icon('plus')), h('span', {}, 'Add'))),
-      tab.mode !== 'regular' && modeNote(tab.mode),
+      tab.mode === 'private' && privateNote(),
       tab.mode === 'regular' && h('button', { className: 'customize', onclick: customize }, icon('edit'), 'Customize'));
     page.dataset.scene = scene;
     if (tab.mode === 'regular' && scene === 'photo') {
@@ -838,14 +792,14 @@ const PAGES = {
         h('div', { id: 'people' }, peopleRows()),
         h('div', { className: 'row' }, h('div', {}, 'Invite someone', h('small', {}, 'Makes a private link for one person.')), h('button', { className: 'btn main', onclick: invite }, 'Invite'))),
       group('Search', '',
-        choice('search', 'Search engine', 'Onion Mode always uses DuckDuckGo.', Object.fromEntries(Object.entries(SEARCH).map(([k, v]) => [k, v.name]))),
-        toggle('suggestions', 'Suggestions from the search engine', 'Sends what you type to your search engine through your engine. Never used in private or Onion tabs. Suggestions from your own history and bookmarks always work.')),
+        choice('search', 'Search engine', '', Object.fromEntries(Object.entries(SEARCH).map(([k, v]) => [k, v.name]))),
+        toggle('suggestions', 'Suggestions from the search engine', 'Sends what you type to your search engine through your engine. Never used in private tabs. Suggestions from your own history and bookmarks always work.')),
       group('Appearance', '',
         choice('theme', 'Theme', '', { system: 'Match device', light: 'Light', dark: 'Dark' }),
         toggle('bookmarksBar', 'Show bookmarks bar'),
         h('div', { className: 'row' }, h('div', {}, 'New tab page', h('small', {}, 'Background, clock, your name and shortcuts')), h('button', { className: 'btn', onclick: customize }, 'Customize'))),
       group('Privacy', 'Skerry has no accounts, analytics or trackers. Your settings, bookmarks and history stay in this browser’s own storage.',
-        toggle('saveHistory', 'Save browsing history', 'Private and Onion tabs are never saved.'),
+        toggle('saveHistory', 'Save browsing history', 'Private tabs are never saved.'),
         toggle('restoreTabs', 'Reopen my tabs next time', '', saveTabs),
         choice('autoClear', 'Clear everything when I am away', 'Deletes your history, open tabs, site logins and downloads after Skerry has been closed or in the background this long. Bookmarks stay.',
           { 0: 'Never', 15: 'After 15 minutes', 60: 'After 1 hour', 1440: 'After 1 day' }, sendAutoClear),
@@ -858,7 +812,7 @@ const PAGES = {
         h('li', {}, 'Someone who manages your device, such as a school or employer, can see its screen. Nothing inside Skerry can change that.'),
         h('li', {}, 'With an engine, websites see the engine’s IP address instead of yours. If the engine runs on your own computer, that is your own address, unless the VPN above is connected. Then the VPN company can see which sites are visited, instead of your internet provider.'),
         h('li', {}, 'Cookies that follow you between websites are blocked. A site you sign in to still knows it is you, and sites can still try to recognise a browser in other ways.'),
-        h('li', {}, 'Onion Mode sends traffic through Tor, but it is not Tor Browser. Sites can recognise its unusual fingerprint. If your safety depends on anonymity, use Tor Browser.'))));
+        h('li', {}, 'Neither private tabs nor the VPN make you anonymous.'))));
   },
 
   history() {
@@ -898,7 +852,7 @@ const PAGES = {
     const size = (n) => (n > 1e9 ? `${(n / 1e9).toFixed(1)} GB` : n > 1e6 ? `${(n / 1e6).toFixed(1)} MB` : `${Math.ceil(n / 1000)} KB`);
     return h('div', { className: 'sheet' }, h('div', { className: 'sheet-head' }, h('h1', {}, 'Downloads')),
       h('p', { className: 'soft' }, engine.ready
-        ? 'Files are downloaded to your engine first. Save the ones you want on this device. Onion Mode files are deleted when Onion Mode is turned off.'
+        ? 'Files are downloaded to your engine first. Save the ones you want on this device.'
         : 'Without an engine, downloads are handled by the browser you are using now. Look in its own downloads list.'),
       h('div', { className: 'list' }, files.map((f) => {
         const done = f.state === 'completed';
@@ -925,24 +879,16 @@ setInterval(() => { const c = $('.clock'); if (c && c.textContent !== clockText(
 
 function greeting(mode) {
   if (mode === 'private') return 'Nothing here is saved to your history';
-  if (mode === 'onion') return engine.onion.state === 'connected' ? 'Connected through Tor' : 'Not connected to Tor';
   const hour = new Date().getHours();
   const part = hour < 5 ? 'Good night' : hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   return settings.name ? `${part}, ${settings.name}` : part;
 }
 
-function modeNote(mode) {
-  if (mode === 'private') {
-    return h('div', { className: 'mode-note' }, h('h2', {}, 'About private tabs'), h('ul', {},
-      engine.ready ? h('li', {}, 'Cookies and logins are kept apart, and deleted when you close the last private tab.')
-        : h('li', {}, 'No engine is connected, so your real browser controls the cookies. For full separation, use its own private window.'),
-      h('li', {}, 'Websites, your network and whoever runs your engine can still see your activity.')));
-  }
-  if (engine.onion.state !== 'connected') {
-    return h('div', { className: 'mode-note' }, h('h2', {}, 'Nothing loads until Tor is confirmed'), h('ul', {}, h('li', {}, 'Skerry will not open pages here over an ordinary connection.')),
-      h('div', { className: 'btns' }, h('button', { className: 'btn main', onclick: () => openOnionPanel() }, 'Connect to Tor')));
-  }
-  return h('div', { className: 'mode-note' }, h('h2', {}, 'Stay careful'), h('ul', {}, ONION_WARNINGS.map((w) => h('li', {}, w))));
+function privateNote() {
+  return h('div', { className: 'mode-note' }, h('h2', {}, 'About private tabs'), h('ul', {},
+    engine.ready ? h('li', {}, 'Cookies and logins are kept apart, and deleted when you close the last private tab.')
+      : h('li', {}, 'No engine is connected, so your real browser controls the cookies. For full separation, use its own private window.'),
+    h('li', {}, 'Websites, your network and whoever runs your engine can still see your activity.')));
 }
 
 // ===================================================================== bookmarks and shortcuts
@@ -997,24 +943,22 @@ function importBookmarks() {
 }
 
 async function editShortcut(index) {
-  const key = shortcutKey(currentMode);
-  const s = settings[key][index] || { title: '', url: '' };
+  const s = settings.shortcuts[index] || { title: '', url: '' };
   const r = await formBox(index === undefined ? 'Add shortcut' : 'Edit shortcut', { title: ['Name', s.title], url: ['Address', s.url] }, 'Save');
   if (!r?.url.trim()) return;
   const target = understand(r.url, currentMode);
   if (!target.url || target.search) return toast('That does not look like a web address.');
-  const list = [...settings[key]];
+  const list = [...settings.shortcuts];
   list[index ?? list.length] = { title: r.title.trim() || hostOf(target.url), url: target.url };
-  setSetting(key, list);
+  setSetting('shortcuts', list);
   renderPage();
 }
 
 function shortcutMenu(index, x, y) {
-  const key = shortcutKey(currentMode);
   menu([
-    ['open', 'Open in new tab', () => newTab(currentMode, settings[key][index].url)],
+    ['open', 'Open in new tab', () => newTab(currentMode, settings.shortcuts[index].url)],
     ['edit', 'Edit', () => editShortcut(index)],
-    ['trash', 'Remove', () => { setSetting(key, settings[key].filter((_, i) => i !== index)); renderPage(); }],
+    ['trash', 'Remove', () => { setSetting('shortcuts', settings.shortcuts.filter((_, i) => i !== index)); renderPage(); }],
   ], x, y);
 }
 
@@ -1066,7 +1010,7 @@ function clearLocal() {
   history = [];
   store.remove('history');
   engine.files.clear();
-  removeTabs((t) => t.mode !== 'onion');
+  removeTabs(() => true);
   saveTabs();
   toast('You were away, so Skerry cleared your history and site logins.');
 }
@@ -1402,7 +1346,7 @@ async function pageMenu(e) {
   menu([
     ...(web(info.link) ? [['open', 'Open link in new tab', () => newTab(tab.mode, info.link)], ['link', 'Copy link', () => copyText(info.link)], null] : []),
     ...(web(info.image) ? [['open', 'Open image in new tab', () => newTab(tab.mode, info.image)], null] : []),
-    ...(info.text ? [['edit', 'Copy', () => copyText(info.text)], ['search', `Search ${SEARCH[tab.mode === 'onion' ? 'duckduckgo' : settings.search].name} for selection`, () => newTab(tab.mode, `${SEARCH[tab.mode === 'onion' ? 'duckduckgo' : settings.search].url}${encodeURIComponent(info.text.slice(0, 300))}`)], null] : []),
+    ...(info.text ? [['edit', 'Copy', () => copyText(info.text)], ['search', `Search ${SEARCH[settings.search].name} for selection`, () => newTab(tab.mode, `${SEARCH[settings.search].url}${encodeURIComponent(info.text.slice(0, 300))}`)], null] : []),
     ['back', 'Back', () => navigation.back(tab)],
     ['forward', 'Forward', () => navigation.forward(tab), !tab.canForward],
     ['reload', 'Reload', () => navigation.reload(tab)],
@@ -1453,56 +1397,6 @@ async function askUser(q) {
   }
 }
 
-// ===================================================================== Onion Mode
-
-const ONION_WARNINGS = [
-  'This is not Tor Browser. Sites may still recognise you by browser fingerprint, logins or what you type.',
-  'Whoever runs the engine can see what you do. Only use an engine you control.',
-  'Your connection to the engine does not go through Tor. The engine’s host can see your IP address. The sites you visit cannot.',
-  'If your safety depends on staying anonymous, use Tor Browser.',
-];
-
-function onionChanged(next) {
-  const before = engine.onion.state;
-  engine.onion = next;
-  renderToolbar();
-  if (next.state === 'connected' && before !== 'connected') {
-    toast('Connected through Tor');
-    if (engine.openOnionWhenReady) { engine.openOnionWhenReady = false; hidePopover(); switchMode('onion'); }
-  }
-  if (currentMode === 'onion' && currentTab()?.view === 'home') renderPage();
-  if ($('#popover').dataset.kind === 'onion' && !$('#popover').hidden) openOnionPanel(true);
-}
-
-function openOnionPanel(refresh = false) {
-  if (!refresh && !$('#popover').hidden && $('#popover').dataset.kind === 'onion') return hidePopover();
-  const o = engine.onion;
-  const busy = o.state === 'starting' || o.state === 'verifying';
-  const active = busy || o.state === 'connected';
-  const [look, text] = !engine.ready ? ['', 'Off. Connect an engine first.'] : {
-    off: ['', 'Off. Nothing is going through Tor.'],
-    starting: ['wait', `Connecting to Tor: ${o.progress ?? 0}%${o.detail ? `, ${o.detail}` : ''}`],
-    verifying: ['wait', 'Tor is running. Asking the Tor Project to confirm it…'],
-    connected: ['good', `On. The Tor Project confirmed this connection. Sites see ${o.exitIp || 'a Tor address'}.`],
-    error: ['bad', `Not connected. ${o.message || ''}`],
-  }[o.state];
-  const toggle = h('input', {
-    type: 'checkbox', className: 'switch', checked: active, disabled: !engine.ready, 'aria-label': 'Onion Mode',
-    onchange: (e) => { engine.openOnionWhenReady = e.target.checked; engine.send('onion', { on: e.target.checked }); },
-  });
-  const panel = h('div', { className: 'panel' },
-    h('div', { className: 'panel-head' }, icon('onion'), h('h2', {}, 'Onion Mode'), toggle),
-    h('div', { className: `status ${look}` }, h('span', {}, text)),
-    !engine.ready && h('p', { className: 'soft' }, 'A web page cannot reach Tor by itself. Onion Mode needs a Skerry engine with Tor installed.'),
-    h('div', { className: 'btns' },
-      !engine.ready && h('button', { className: 'btn main', onclick: connectDialog }, 'Connect an engine'),
-      o.state === 'connected' && h('button', { className: 'btn main', onclick: () => { hidePopover(); newTab('onion'); } }, 'New Onion tab'),
-      o.state === 'connected' && h('button', { className: 'btn', title: 'Closes Onion tabs, deletes their data and builds new Tor circuits', onclick: () => { engine.openOnionWhenReady = true; engine.send('newIdentity'); } }, 'New identity')),
-    h('ul', {}, ONION_WARNINGS.map((w) => h('li', {}, w))));
-  const box = $('#onion-chip').getBoundingClientRect();
-  popover(panel, box.right, box.bottom + 6, null, 'onion');
-}
-
 // ===================================================================== menus and dialogs
 
 let onPopoverClose = null;
@@ -1524,8 +1418,8 @@ function hidePopover() {
   onPopoverClose = null;
   callback?.();
 }
-addEventListener('pointerdown', (e) => { if (!e.target.closest('#popover, #onion-chip, [data-act="menu"], [data-act="modes"]')) hidePopover(); }, true);
-addEventListener('blur', () => { if ($('#popover').dataset.kind !== 'onion') hidePopover(); });
+addEventListener('pointerdown', (e) => { if (!e.target.closest('#popover, [data-act="menu"], [data-act="modes"]')) hidePopover(); }, true);
+addEventListener('blur', hidePopover);
 addEventListener('resize', hidePopover);
 
 /** items: [icon, label, action, disabled, shortcut] or null for a line, or an element. */
@@ -1659,7 +1553,7 @@ async function vpnSetup() {
   const ok = await modal('Set up the VPN', [
     h('p', {}, 'You need a WireGuard file from a VPN company. Proton VPN has a free plan: sign in there, open Downloads, then WireGuard configuration. Choose Linux, make the file and download it.'), site,
     h('label', {}, 'Choose the file', file), h('label', {}, 'Or paste its text', text),
-    h('p', { className: 'soft' }, 'The file works like a password, so do not share it. The VPN company can see which sites are visited. Onion Mode uses Tor instead of the VPN.'),
+    h('p', { className: 'soft' }, 'The file works like a password, so do not share it. The VPN company can see which sites are visited.'),
   ], [['Cancel', null], ['Connect', true, 'main']]);
   if (!ok) return;
   const chosen = file.files[0];
@@ -1723,7 +1617,6 @@ const actions = {
   mute: () => setSetting('muted', !settings.muted),
   fullscreen: () => (document.fullscreenElement ? document.exitFullscreen() : $('#stage').requestFullscreen?.().catch(() => toast('Full screen is not available here.'))),
   keyboard: () => keys.focus(),
-  onionPanel: () => openOnionPanel(),
   findPrevious: () => find(true),
   findNext: () => find(false),
   findClose: () => { $('#find').hidden = true; focusScreen(); },
@@ -1735,7 +1628,7 @@ const actions = {
   modes(el) {
     if (!$('#popover').hidden && $('#popover').dataset.kind === 'modes') return hidePopover();
     const count = (m) => (modeTabs(m).length ? String(modeTabs(m).length) : '');
-    menu([['home', 'Regular tabs', () => switchMode('regular'), false, count('regular')], ['mask', 'Private tabs', () => switchMode('private'), false, count('private')], ['onion', 'Onion tabs', () => switchMode('onion'), false, count('onion')]], ...anchor(el), 'modes');
+    menu([['home', 'Regular tabs', () => switchMode('regular'), false, count('regular')], ['mask', 'Private tabs', () => switchMode('private'), false, count('private')]], ...anchor(el), 'modes');
   },
   tabSheet(el) {
     popover(h('div', { className: 'tab-sheet' },
@@ -1744,7 +1637,7 @@ const actions = {
         iconButton('stop', 'Close tab', () => { closeTab(tab); actions.tabSheet(el); }))),
       h('div', { className: 'rule' }),
       h('button', { className: 'item', onclick: () => { hidePopover(); newTab(); } }, icon('plus'), h('span', {}, 'New tab')),
-      h('button', { className: 'item', onclick: () => { hidePopover(); actions.modes(el); } }, icon('mask'), h('span', {}, 'Regular, private or Onion tabs'))), ...anchor(el));
+      h('button', { className: 'item', onclick: () => { hidePopover(); actions.modes(el); } }, icon('mask'), h('span', {}, 'Regular or private tabs'))), ...anchor(el));
   },
   menu(el) {
     if (!$('#popover').hidden && $('#popover').dataset.kind === 'menu') return hidePopover();
@@ -1759,13 +1652,12 @@ const actions = {
     menu([
       ['plus', 'New tab', () => newTab(), false, 'Alt+T'],
       ['mask', 'New private tab', () => newTab('private')],
-      ['onion', 'Onion Mode…', () => openOnionPanel()],
       null,
       ['star', 'Bookmarks', () => openPage('bookmarks')], ['history', 'History', () => openPage('history')], ['download', 'Downloads', () => openPage('downloads')],
       null,
       ...(zoom ? [zoom] : []), ...(volume ? [volume] : []),
       ...(remote ? [['search', 'Find in page', openFind, false, 'Ctrl+F']] : []),
-      ...(currentTab().view === 'web' && currentMode !== 'onion' ? [['open', 'Open page in a normal tab', () => openOutside(currentTab().url)]] : []),
+      ...(currentTab().view === 'web' ? [['open', 'Open page in a normal tab', () => openOutside(currentTab().url)]] : []),
       ['expand', 'Full screen', actions.fullscreen],
       [dark ? 'sun' : 'moon', dark ? 'Light mode' : 'Dark mode', () => setSetting('theme', dark ? 'light' : 'dark')],
       null,

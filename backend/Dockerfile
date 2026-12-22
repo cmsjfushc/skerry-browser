@@ -2,7 +2,7 @@
 FROM node:22-bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      chromium chromium-sandbox xvfb pulseaudio pulseaudio-utils tor tini ca-certificates \
+      chromium chromium-sandbox xvfb pulseaudio pulseaudio-utils tini ca-certificates \
       fonts-liberation fonts-noto-core fonts-noto-cjk fonts-noto-color-emoji \
  && rm -rf /var/lib/apt/lists/*
 

@@ -32,12 +32,12 @@ function isPrivateHost(host) {
 }
 
 /** Only ordinary web addresses may be opened. Returns the clean URL or throws. */
-export function checkUrl(input, mode, allowPrivate = false) {
+export function checkUrl(input, allowPrivate = false) {
   let url;
   try { url = new URL(input); } catch { throw new Error('That address is not valid.'); }
   if (!/^https?:$/.test(url.protocol)) throw new Error('Only http and https addresses can be opened.');
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
-  if (host.endsWith('.onion') && mode !== 'onion') throw new Error('.onion sites only open in Onion Mode.');
+  if (host.endsWith('.onion')) throw new Error('Skerry does not open .onion addresses.');
   if (!allowPrivate && isPrivateHost(host)) throw new Error('Addresses inside the engine’s own network are blocked.');
   return url.href;
 }

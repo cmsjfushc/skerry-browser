@@ -16,7 +16,7 @@ import tls from 'node:tls';
 import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const IP_CHECKS = ['https://check.torproject.org/api/ip', 'https://api.ipify.org/?format=json'];
+const IP_CHECKS = ['https://api.ipify.org/?format=json', 'https://ipinfo.io/json'];
 const KEY = /^[A-Za-z0-9+/]{43}=$/;
 
 /**

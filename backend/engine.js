@@ -1,6 +1,5 @@
 // One Engine = one real Chromium process with its own profile and its own sound output.
-// Regular browsing and Onion Mode use two separate Engines, so they never share cookies,
-// cache, network connections or audio.
+// Everyone who uses Skerry has their own, so they never share cookies, cache or audio.
 
 import { spawn, execFile } from 'node:child_process';
 import { EventEmitter } from 'node:events';
@@ -9,14 +8,13 @@ import { readFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node
 import { promisify } from 'node:util';
 import path from 'node:path';
 import puppeteer from 'puppeteer-core';
-import { pageScript, noWebRTC } from './page-script.js';
+import { pageScript } from './page-script.js';
 
 const execute = promisify(execFile);
 // Never wait forever for a helper program.
 const run = (command, args, env) => execute(command, args, { timeout: 4000, killSignal: 'SIGKILL', env: { ...process.env, ...env } });
 const newId = () => randomBytes(8).toString('hex');
 const QUALITY = { low: 40, medium: 65, high: 85 };
-const TOR_CHECK = 'https://check.torproject.org/api/ip';
 
 /** Finds an installed Chromium or Chrome. */
 export function findChromium() {
@@ -34,21 +32,18 @@ export function findChromium() {
 export class Engine extends EventEmitter {
   /**
    * @param {object} o
-   * @param {'regular'|'onion'} o.kind
+   * @param {string} o.kind         names this Engine's folders and sound output
    * @param {string} o.dataDir
    * @param {string} o.display      X display that Chromium draws on, for example ":99"
    * @param {boolean} o.audio       whether PulseAudio is available
    * @param {object} o.env          where this person's sound server is
    * @param {string} [o.guard]      proxy that blocks private addresses (see guard.js)
    * @param {boolean} o.noSandbox
-   * @param {string[]} [o.extraArgs] extra Chromium flags (ignored for Onion Mode)
-   * @param {string} [o.socks]      Tor SOCKS address (required for Onion Mode)
-   * @param {string} [o.torCheckUrl] only changed by the automated tests
+   * @param {string[]} [o.extraArgs] extra Chromium flags
    */
   constructor(o) {
     super();
-    Object.assign(this, { extraArgs: [], torCheckUrl: TOR_CHECK }, o);
-    if (this.kind === 'onion' && !this.socks) throw new Error('Onion Mode needs a Tor proxy.');
+    Object.assign(this, { extraArgs: [] }, o);
     this.profile = path.join(this.dataDir, `${this.kind}-profile`);
     this.downloads = path.join(this.dataDir, `${this.kind}-downloads`);
     this.sink = `skerry_${this.kind}`;
@@ -56,7 +51,6 @@ export class Engine extends EventEmitter {
     this.view = { width: 1280, height: 720, dpr: 1, zoom: 1, quality: 'medium' };
     this.activeId = null;
     this.epoch = 0;
-    this.exitIp = null;
     this.creating = Promise.resolve();
     this.ownTargets = new WeakSet();
   }
@@ -64,8 +58,6 @@ export class Engine extends EventEmitter {
   // ---------- starting and stopping ----------
 
   async start() {
-    // Onion Mode always begins from an empty profile and leaves nothing behind.
-    if (this.kind === 'onion') this.eraseFiles();
     mkdirSync(this.profile, { recursive: true });
     mkdirSync(this.downloads, { recursive: true });
     if (this.audio) await this.createSink();
@@ -80,26 +72,13 @@ export class Engine extends EventEmitter {
       '--password-store=basic',
     ];
     if (this.noSandbox) args.push('--no-sandbox', '--test-type');
-    if (this.kind === 'onion') {
-      args.push(
-        `--proxy-server=socks5://${this.socks}`,
-        '--proxy-bypass-list=<-loopback>',              // even localhost goes to Tor
-        `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE ${this.socks.replace(/:\d+$/, '')}`, // no DNS leaks
-        '--disable-quic', '--dns-prefetch-disable', '--no-pings',
-        '--disable-background-networking', '--disable-component-update', '--disable-sync',
-        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-        '--incognito', '--lang=en-US',
-      );
-    } else {
-      // 3D pages and games. Drawn by the processor, so no graphics card is needed.
-      // Left off in Onion Mode, where it would make the browser easier to recognise.
-      args.push('--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader');
-      if (this.guard) {
-        args.push(`--proxy-server=http://${this.guard}`, '--proxy-bypass-list=<-loopback>', '--disable-quic',
-          '--force-webrtc-ip-handling-policy=disable_non_proxied_udp');
-      }
-      args.push(...this.extraArgs);
+    // 3D pages and games. Drawn by the processor, so no graphics card is needed.
+    args.push('--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader');
+    if (this.guard) {
+      args.push(`--proxy-server=http://${this.guard}`, '--proxy-bypass-list=<-loopback>', '--disable-quic',
+        '--force-webrtc-ip-handling-policy=disable_non_proxied_udp');
     }
+    args.push(...this.extraArgs);
 
     this.browser = await puppeteer.launch({
       executablePath: findChromium(),
@@ -116,7 +95,6 @@ export class Engine extends EventEmitter {
         DISPLAY: this.display,
         PULSE_SINK: this.sink,
         LANG: 'en_US.UTF-8',
-        ...(this.kind === 'onion' ? { TZ: 'UTC' } : {}),
       },
     });
     this.browser.once('disconnected', () => {
@@ -136,7 +114,6 @@ export class Engine extends EventEmitter {
       for (const tab of this.tabs.values()) if (!tab.loading) this.readTitle(tab);
     }, 1000);
 
-    if (this.kind === 'onion') await this.verifyTor();
     this.startAudio();
   }
 
@@ -153,7 +130,6 @@ export class Engine extends EventEmitter {
     }
     this.tabs.clear();
     if (this.sinkModule) await run('pactl', ['unload-module', this.sinkModule], this.env).catch(() => {});
-    if (this.kind === 'onion') this.eraseFiles();
   }
 
   /** Stops advertisers from using cookies to follow people from one website to another. */
@@ -170,20 +146,6 @@ export class Engine extends EventEmitter {
   eraseFiles() {
     rmSync(this.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     rmSync(this.downloads, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
-  }
-
-  /** Loads the Tor Project's own checker in THIS browser. Throws unless it confirms Tor. */
-  async verifyTor() {
-    let result;
-    try {
-      const response = await this.keeper.goto(this.torCheckUrl, { timeout: 60_000, waitUntil: 'load' });
-      result = JSON.parse(await response.text());
-    } catch {
-      throw new Error('Could not reach the Tor Project’s checker, so the connection is unconfirmed.');
-    }
-    if (result?.IsTor !== true) throw new Error('The Tor Project’s checker says this is NOT a Tor connection.');
-    this.exitIp = String(result.IP || '');
-    await this.keeper.goto('about:blank');
   }
 
   // ---------- tabs ----------
@@ -241,7 +203,7 @@ export class Engine extends EventEmitter {
     this.ownTargets.add(target);
     // Modern links hide which page opened them, so fall back to the tab being viewed.
     const isPrivate = this.privateContext && target.browserContext() === this.privateContext;
-    const mode = this.kind === 'onion' ? 'onion' : isPrivate ? 'private' : 'regular';
+    const mode = isPrivate ? 'private' : 'regular';
     const opener = [...this.tabs.values()].find((t) => t.page.target() === target.opener())
       || (this.tabs.get(this.activeId)?.mode === mode ? this.tabs.get(this.activeId) : null);
     try {
@@ -265,7 +227,6 @@ export class Engine extends EventEmitter {
     await page.exposeFunction('__skerrySelect', (data) => this.ask(tab, 'select', data)).catch(() => {});
     await page.exposeFunction('__skerryLock', (on) => this.setLocked(tab, on === true)).catch(() => {});
     await page.evaluateOnNewDocument(pageScript);
-    if (this.kind === 'onion') await page.evaluateOnNewDocument(noWebRTC);
     page.evaluate(pageScript).catch(() => {});
 
     page.on('framenavigated', (f) => { if (f === page.mainFrame()) this.setLocked(tab, false); });
@@ -333,7 +294,7 @@ export class Engine extends EventEmitter {
     } catch { /* the tab closed */ }
   }
 
-  /** Fetches the site icon through the tab's own connection (Tor included). */
+  /** Fetches the site icon through the tab's own connection (VPN included). */
   async readIcon(tab) {
     const url = await tab.page.evaluate(() =>
       document.querySelector('link[rel~="icon"]')?.href
@@ -570,7 +531,6 @@ export class Engine extends EventEmitter {
       Object.assign(file, { received: e.receivedBytes, total: e.totalBytes, state: e.state });
       this.emit('download', file);
     });
-    // Onion Mode runs incognito, where the default context needs no id either.
     await this.allowDownloads();
   }
 

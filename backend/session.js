@@ -1,4 +1,4 @@
-// One person's browser: their tabs, their Chromium, their Onion Mode, their sound.
+// One person's browser: their tabs, their Chromium, their sound.
 // Nothing here is shared between people.
 
 import { spawn } from 'node:child_process';
@@ -8,13 +8,11 @@ import path from 'node:path';
 import { Away } from './away.js';
 import { Engine } from './engine.js';
 import { checkUrl } from './guard.js';
-import { Tor } from './tor.js';
 import { fetchText } from './vpn.js';
 
 /**
  * @param {object} o
  * @param {string} o.dataDir    this person's own folder
- * @param {number} o.torPort    this person's own Tor port
  * @param {object} o.config
  * @param {object} o.hooks      only used by the automated tests
  * @param {string} o.guard      address of the proxy in guard.js, or empty
@@ -23,25 +21,23 @@ import { fetchText } from './vpn.js';
  * @param {(data:object)=>string} o.newTicket
  * @param {(m:string)=>void} o.log
  */
-export function createSession({ dataDir, torPort, config, hooks, guard, connect, vpn, newTicket, log }) {
+export function createSession({ dataDir, config, hooks, guard, connect, vpn, newTicket, log }) {
   mkdirSync(dataDir, { recursive: true });
+  // Left over from versions that had Tor.
+  for (const old of ['tor', 'onion-profile', 'onion-downloads']) rmSync(path.join(dataDir, old), { recursive: true, force: true });
   let client = null;               // the one connected frontend
   let idleTimer = null;
   let desktopJob = null;
   let resting = null;
-  const engines = { regular: null, onion: null };
+  const engines = { regular: null };
   const starting = { regular: null };
-  let onion = { state: 'off' };
   const away = new Away(dataDir, hooks.awayMinute);
   let awayTimer = null;
   let clearedWhileAway = false;
-  const tor = new Tor({ socks: config.torSocks, dataDir, port: torPort, log });
 
   const send = (message) => { if (client?.readyState === 1) client.send(JSON.stringify(message)); };
   const engineFor = (id) => Object.values(engines).find((e) => e?.tabs.has(id));
-  const tabMode = (mode) => (mode === 'private' || mode === 'onion' ? mode : 'regular');
-
-  function setOnion(next) { onion = next; send({ t: 'onion', ...onion }); }
+  const tabMode = (mode) => (mode === 'private' ? mode : 'regular');
 
   function connectEngine(engine, name) {
     engine.on('log', log);
@@ -60,13 +56,12 @@ export function createSession({ dataDir, torPort, config, hooks, guard, connect,
     engine.on('audio', (pcm) => {
       // Drop sound rather than let it queue up on a slow connection.
       if (client?.readyState === 1 && client.bufferedAmount < 2_000_000) {
-        client.send(Buffer.concat([Buffer.from([2, name === 'onion' ? 1 : 0]), pcm]));
+        client.send(Buffer.concat([Buffer.from([2, 0]), pcm]));
       }
     });
     engine.on('crashed', () => {
       engines[name] = null;
       send({ t: 'reset', mode: name });
-      if (name === 'onion') { tor.stop(); setOnion({ state: 'error', message: 'The Onion Mode browser stopped.' }); }
     });
   }
 
@@ -101,41 +96,6 @@ export function createSession({ dataDir, torPort, config, hooks, guard, connect,
     return starting.regular;
   }
 
-  // ---------- Onion Mode ----------
-
-  let onionJob = Promise.resolve();
-  const queueOnion = (fn) => (onionJob = onionJob.then(fn, fn));
-
-  async function onionOn() {
-    if (engines.onion) return;
-    let engine;
-    try {
-      setOnion({ state: 'starting', progress: 0, detail: 'Starting Tor' });
-      const socks = await tor.start((progress, detail) => setOnion({ state: 'starting', progress, detail }));
-      setOnion({ state: 'verifying' });
-      engine = new Engine({ ...await engineOptions('onion'), socks, ...(hooks.torCheckUrl ? { torCheckUrl: hooks.torCheckUrl } : {}) });
-      if (view) Object.assign(engine.view, view);
-      connectEngine(engine, 'onion');
-      await engine.start();            // throws unless the Tor check passes
-      engines.onion = engine;
-      tor.onExit(() => queueOnion(() => onionOff('Tor stopped, so Onion Mode was closed.')));
-      setOnion({ state: 'connected', exitIp: engine.exitIp, since: Date.now() });
-    } catch (e) {
-      await engine?.stop();
-      await tor.stop();
-      setOnion({ state: 'error', message: e.message });
-    }
-  }
-
-  async function onionOff(problem) {
-    const engine = engines.onion;
-    engines.onion = null;
-    await engine?.stop();
-    await tor.stop();
-    if (engine) send({ t: 'reset', mode: 'onion' });
-    setOnion(problem ? { state: 'error', message: problem } : { state: 'off' });
-  }
-
   // ---------- messages from the frontend ----------
 
   let view = null;
@@ -146,9 +106,8 @@ export function createSession({ dataDir, torPort, config, hooks, guard, connect,
     async open({ id, mode, url }) {
       mode = tabMode(mode);
       if (typeof id !== 'string' || !/^[\w-]{1,40}$/.test(id)) return;
-      const clean = checkUrl(url, mode, config.allowPrivateNetwork);
-      if (mode === 'onion' && !engines.onion) throw new Error('Onion Mode is not connected, so nothing was opened.');
-      const engine = mode === 'onion' ? engines.onion : await regularEngine();
+      const clean = checkUrl(url, config.allowPrivateNetwork);
+      const engine = await regularEngine();
       await engine.open(id, mode, clean);
       if (shown.id === id) await engine.activate(id, shown.epoch);
     },
@@ -217,8 +176,6 @@ export function createSession({ dataDir, torPort, config, hooks, guard, connect,
     async find({ id, text, backwards }) { send({ t: 'found', found: await engineFor(id)?.find(id, String(text).slice(0, 200), !!backwards) || false }); },
     async suggest({ ask, engine, text }) { send({ t: 'suggestions', ask, list: await suggest(engine, String(text).slice(0, 200), connect) }); },
 
-    onion: ({ on: wanted }) => { queueOnion(() => (wanted ? onionOn() : onionOff())); },
-    newIdentity: () => { queueOnion(async () => { await onionOff(); await onionOn(); }); },
 
     autoClear({ minutes }) { away.choose(minutes); watchAway(); },
     here: () => present(),
@@ -273,7 +230,6 @@ export function createSession({ dataDir, torPort, config, hooks, guard, connect,
   }
   /** Skerry is still connected but nobody is looking at it. */
   async function clearInBackground() {
-    if (engines.onion) await queueOnion(() => onionOff());
     await handlers.wipe();
     away.cleared();
     clearedWhileAway = true;
@@ -291,7 +247,6 @@ export function createSession({ dataDir, torPort, config, hooks, guard, connect,
     const engine = engines.regular || await starting.regular?.catch(() => null);
     engines.regular = null;
     await engine?.stop();
-    await queueOnion(() => (engines.onion ? onionOff() : null));
     const job = desktopJob;
     desktopJob = null;
     (await job?.catch(() => null))?.stop();
@@ -301,7 +256,7 @@ export function createSession({ dataDir, torPort, config, hooks, guard, connect,
     send,
     get running() { return !!desktopJob; },
     get connected() { return !!client; },
-    get browsing() { return !!(engines.regular || engines.onion); },
+    get browsing() { return !!engines.regular; },
     desktop,
 
     async attach(ws, extra) {
@@ -317,7 +272,7 @@ export function createSession({ dataDir, torPort, config, hooks, guard, connect,
       if (client !== ws) return;
       const tabs = Object.values(engines).flatMap((e) => (e ? [...e.tabs.values()].map((t) => e.describe(t)) : []));
       const files = Object.values(engines).flatMap((e) => (e ? [...e.files.values()] : []));
-      send({ t: 'welcome', tabs, files, onion, vpn: vpn?.describe(), autoClear: away.minutes, cleared, ...extra });
+      send({ t: 'welcome', tabs, files, vpn: vpn?.describe(), autoClear: away.minutes, cleared, ...extra });
     },
 
     detach(ws) {
@@ -343,7 +298,6 @@ export function createSession({ dataDir, torPort, config, hooks, guard, connect,
       client?.close(code);
       client = null;
       await this.rest();
-      await tor.stop();
     },
   };
 }
