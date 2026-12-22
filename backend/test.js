@@ -1,7 +1,7 @@
 // Run with: npm test
 // Uses a small local website, so no internet connection is needed.
 import assert from 'node:assert/strict';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import net from 'node:net';
@@ -71,6 +71,9 @@ before(async () => {
   await new Promise((r) => site.once('listening', r));
   base = `http://127.0.0.1:${site.address().port}`;
   dir = mkdtempSync(path.join(os.tmpdir(), 'skerry-test-'));
+  // Left behind by a Skerry in an older container. Every test below fails if it stops Chromium from starting.
+  mkdirSync(path.join(dir, 'regular-profile'), { recursive: true });
+  symlinkSync('0a1b2c3d4e5f-42', path.join(dir, 'regular-profile', 'SingletonLock'));
   app = await createSkerry(
     { ...readConfig(), port: 0, host: '127.0.0.1', dataDir: dir, token: '', allowPrivateNetwork: true },
     { log: () => {} },

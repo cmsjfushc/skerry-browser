@@ -268,9 +268,13 @@ function receive(m) {
     case 'suggestions': engine.reply(m.ask, m.list); break;
     case 'found': $('#find-result').textContent = m.found ? '' : 'Not found'; break;
     case 'error': {
-      toast(m.message);
       const tab = findTab(m.id);
-      if (tab && !tab.remote) { tab.loading = false; showHome(tab); }
+      if (!tab || !m.opening) { toast(m.message); break; }
+      tab.remote = false;            // it never opened, so "Try again" starts over
+      tab.loading = false;
+      if (tab !== currentTab()) break;
+      render();
+      waitFor(m.message, true);
       break;
     }
   }
@@ -400,6 +404,14 @@ function switchMode(mode, open = true) {
   if (!modeTabs().length) newTab(mode); else showTab(currentTab() || modeTabs()[0]);
 }
 
+/** The cover over the picture: busy, or stopped with a reason. */
+function waitFor(text, failed = false) {
+  $('#waiting').hidden = false;
+  $('#waiting-text').textContent = text;
+  $('#waiting .spinner').hidden = failed;
+  $('#waiting-retry').hidden = !failed;
+}
+
 function showTab(tab) {
   if (!tab) return;
   if (tab.mode !== currentMode) switchMode(tab.mode, false);
@@ -409,8 +421,7 @@ function showTab(tab) {
   $('#find').hidden = true;
   render();
   if (usesEngine(tab)) {
-    $('#waiting').hidden = false;
-    $('#waiting-text').textContent = tab.remote ? 'Loading picture' : 'Opening page';
+    waitFor(tab.remote ? 'Loading picture' : 'Opening page');
     viewport.send();
     engine.send('show', { id: tab.id, epoch });
     if (!tab.remote) openRemote(tab);
@@ -1803,6 +1814,7 @@ const actions = {
   back: () => navigation.back(currentTab()),
   forward: () => navigation.forward(currentTab()),
   reload: () => navigation.reload(currentTab()),
+  retry: () => showTab(currentTab()),
   home: () => showHome(currentTab()),
   bookmark: bookmarkCurrent,
   downloads: () => openPage('downloads'),
@@ -1909,7 +1921,10 @@ async function start() {
   if (await oneAddress()) return;
   // A link such as https://engine/#token=… connects by itself. The token is removed from the address straight away.
   const linkToken = new URLSearchParams(location.hash.slice(1)).get('token');
-  if (linkToken) step(() => window.history.replaceState(null, '', location.pathname));
+  const tidy = () => window.history.replaceState(null, '', location.pathname);
+  if (linkToken) step(tidy);
+  // Some browsers keep showing the old address when it changes while the page is still loading.
+  if (linkToken) addEventListener('load', () => setTimeout(() => step(tidy), 300), { once: true });
 
   step(applySettings);
   step(checkAway);

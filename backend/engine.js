@@ -167,6 +167,10 @@ export class Engine extends EventEmitter {
    * keeps no list of visited sites on this computer. Skerry's own history is in the frontend.
    */
   protectProfile() {
+    // Chromium marks its profile as in use with the name of the computer. In Docker that name
+    // changes with every update, and after a sudden stop the mark stays behind. Chromium would
+    // then refuse to start. Only this program uses the profile, so an old mark means nothing.
+    for (const mark of ['SingletonLock', 'SingletonSocket', 'SingletonCookie']) rmSync(path.join(this.profile, mark), { force: true });
     for (const name of ['History', 'Favicons', 'Top Sites', 'Visited Links', 'Sessions']) {
       for (const end of ['', '-journal']) rmSync(path.join(this.profile, 'Default', name + end), { recursive: true, force: true });
     }

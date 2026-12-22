@@ -294,7 +294,7 @@ export function createSession({ dataDir, config, hooks, guard, connect, vpn, blo
 
     async handle(ws, m) {
       if (ws !== client || !Object.hasOwn(handlers, m.t)) return;
-      try { await handlers[m.t](m); } catch (e) { send({ t: 'error', id: m.id, message: e.message }); }
+      try { await handlers[m.t](m); } catch (e) { send({ t: 'error', id: m.id, message: e.message, opening: m.t === 'open' }); }
     },
 
     /** Closes everything to free memory. Cookies stay on disk for next time. */
