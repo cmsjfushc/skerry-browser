@@ -802,7 +802,7 @@ const PAGES = {
       engine.ready && engine.owner && group('Friends', 'Everyone you invite gets a separate browser with their own tabs, logins and downloads. They cannot see yours.',
         h('div', { id: 'people' }, peopleRows()),
         h('div', { className: 'row' }, h('div', {}, 'Invite someone', h('small', {}, 'Makes a private link for one person.')), h('button', { className: 'btn main', onclick: invite }, 'Invite'))),
-      engine.ready && engine.owner && group('Blocked websites', 'Blocks adult websites and any others you add, in every tab, for you and your friends. Only you can change this.', h('div', { id: 'blocklist' }, blockRows())),
+      engine.ready && engine.owner && group('Blocked websites', 'Blocks adult websites and any others you add, and filters search results, in every tab, for you and your friends. Only you can change this.', h('div', { id: 'blocklist' }, blockRows())),
       group('Search', '',
         choice('search', 'Search engine', '', Object.fromEntries(Object.entries(SEARCH).map(([k, v]) => [k, v.name]))),
         toggle('suggestions', 'Suggestions from the search engine', 'Sends what you type to your search engine through your engine. Never used in private tabs. Suggestions from your own history and bookmarks always work.')),
@@ -1630,6 +1630,8 @@ function blockRows() {
   return [
     h('label', { className: 'row' }, h('div', {}, 'Block these websites', h('small', {}, b.ready ? `${b.ready.toLocaleString()} adult websites, plus your own` : 'The ready-made list is not installed, so only your own websites are blocked. Update the engine to get it.')),
       h('input', { type: 'checkbox', className: 'switch', checked: b.on, onchange: (e) => engine.send('blocklist', { on: e.target.checked }) })),
+    h('label', { className: 'row' }, h('div', {}, 'Force SafeSearch', h('small', {}, 'Hides adult results on Google, Bing and DuckDuckGo. It cannot be turned off on their websites.')),
+      h('input', { type: 'checkbox', className: 'switch', checked: b.safeSearch, onchange: (e) => engine.send('blocklist', { safeSearch: e.target.checked }) })),
     h('div', { className: 'row' }, h('div', {}, 'Your own list', h('small', {}, 'Block another website, or always allow one that is blocked by mistake.')),
       h('div', { className: 'btns' }, h('button', { className: 'btn', onclick: () => add('Always allow a website', 'Allow', 'allow') }, 'Allow a site'), h('button', { className: 'btn main', onclick: () => add('Block a website', 'Block', 'block') }, 'Block a site'))),
     ...b.sites.map((name) => site(name, 'Blocked')), ...b.allowed.map((name) => site(name, 'Always allowed')),

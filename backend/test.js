@@ -505,3 +505,25 @@ test('switching tabs quickly never breaks the picture', async () => {
   assert.deepEqual(seen.filter((m) => m.t === 'error'), []);
   send('close', { id: 'q1' }); send('close', { id: 'q2' });
 });
+
+test('search engines are reached through their SafeSearch servers', async () => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'skerry-safe-'));
+  const list = new BlockList(folder, new Set());
+  for (const n of ['google.com', 'www.google.com', 'www.google.co.uk', 'www.google.com.au', 'WWW.Google.de.', 'www.google.cat']) assert.equal(list.route(n), 'forcesafesearch.google.com', n);
+  assert.deepEqual(['www.bing.com', 'bing.com', 'duckduckgo.com'].map((n) => list.route(n)), ['strict.bing.com', 'strict.bing.com', 'safe.duckduckgo.com']);
+  for (const n of ['mail.google.com', 'accounts.google.com', 'www.youtube.com', 'google.example.com', 'notgoogle.com', 'api.bing.com', 'links.duckduckgo.com']) assert.equal(list.route(n), n);
+  const went = [];
+  const vpn = Object.assign(new EventEmitter(), { enabled: true, status: { state: 'on' }, async connect(host, port) { went.push(`${host}:${port}`); throw new Error('test'); } });
+  const guard = await startGuard(vpn, list);
+  const [host, port] = guard.address.split(':');
+  const visit = (name) => new Promise((resolve) => { const s = net.connect(port, host, () => s.write(`CONNECT ${name}:443 HTTP/1.1\r\nHost: ${name}\r\n\r\n`)); s.once('data', () => { s.destroy(); resolve(); }); });
+  await visit('www.google.com');
+  list.change({ on: false });                    // the two switches are separate
+  await visit('www.bing.com');
+  list.change({ safeSearch: false });
+  await visit('www.google.com');
+  guard.stop();
+  assert.deepEqual(went, ['forcesafesearch.google.com:443', 'strict.bing.com:443', 'www.google.com:443']);
+  assert.equal(new BlockList(folder, new Set()).safeSearch, false);
+  rmSync(folder, { recursive: true, force: true });
+});

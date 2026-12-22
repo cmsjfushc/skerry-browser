@@ -4,7 +4,7 @@
 // link or redirect anywhere and a domain name can point at a private address. So regular
 // Chromium goes through the small proxy below, which looks up every name itself and only
 // connects to public addresses. It listens on this computer only and logs nothing.
-// It also refuses the websites in blocklist.js.
+// It also refuses the websites in blocklist.js, and forces SafeSearch.
 // When the VPN (vpn.js) is switched on, every connection goes through it or fails.
 
 import dns from 'node:dns/promises';
@@ -69,8 +69,9 @@ async function connectPublic(host, port) {
 
 export async function startGuard(vpn = null, blockList = null) {
   const open = new Set();
-  const connect = async (host, port) => {
-    if (blockList?.has(host)) throw new Error('blocked');
+  const connect = async (name, port) => {
+    if (blockList?.has(name)) throw new Error('blocked');
+    const host = blockList?.route(name) ?? name;
     if (!vpn?.enabled) return connectPublic(host, port);
     if (isPrivateHost(host.toLowerCase().replace(/\.$/, ''))) throw new Error('private');
     return vpn.connect(host, port);

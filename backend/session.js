@@ -230,7 +230,7 @@ export function createSession({ dataDir, config, hooks, guard, connect, vpn, blo
     const left = away.left();
     if (left === null) return;
     awayTimer = setTimeout(() => {
-      if (away.left() !== 0) return;
+      if (away.left() !== 0) return watchAway();    // timers can go off slightly early
       if (client) clearInBackground().catch((e) => log(`Could not clear a browser: ${e.message}`)); else queueRest(eraseAway);
     }, left);
     awayTimer.unref();

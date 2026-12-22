@@ -7,6 +7,13 @@ import { fileURLToPath } from 'node:url';
 
 const ENDINGS = ['xxx', 'porn', 'sex', 'adult'];
 const MAX_OWN = 1000;
+// Each search engine runs its own server that always filters. Connecting to it instead, under
+// the same name, is the method they describe themselves for schools and families.
+const SAFE = [
+  [/^(www\.)?google\.([a-z]{2,3}|com?\.[a-z]{2})$/, 'forcesafesearch.google.com'],
+  [/^(www\.|edgeservices\.)?bing\.com$/, 'strict.bing.com'],
+  [/^(www\.|start\.)?duckduckgo\.com$/, 'safe.duckduckgo.com'],
+];
 
 /** Reads the downloaded list. Each line looks like "0.0.0.0 example.com". */
 function readyMade() {
@@ -34,11 +41,13 @@ export class BlockList extends EventEmitter {
     this.file = path.join(dataDir, 'blocklist.json');
     this.ready = ready;
     this.on_ = true;
+    this.safeSearch = true;
     this.sites = [];
     this.allowed = [];
     try {
       const saved = JSON.parse(readFileSync(this.file, 'utf8'));
       this.on_ = saved.on !== false;
+      this.safeSearch = saved.safeSearch !== false;
       for (const key of ['sites', 'allowed']) if (Array.isArray(saved[key])) this[key] = saved[key].filter((s) => typeof s === 'string');
     } catch { /* nothing saved yet */ }
   }
@@ -56,10 +65,17 @@ export class BlockList extends EventEmitter {
     }
   }
 
-  describe() { return { t: 'blocklist', on: this.on_, sites: this.sites, allowed: this.allowed, ready: this.ready.size }; }
+  /** The server to connect to for a host name: the filtering one for search engines. */
+  route(hostname) {
+    const name = hostname.toLowerCase().replace(/\.$/, '');
+    return (this.safeSearch && SAFE.find(([pattern]) => pattern.test(name))?.[1]) || hostname;
+  }
+
+  describe() { return { t: 'blocklist', on: this.on_, safeSearch: this.safeSearch, sites: this.sites, allowed: this.allowed, ready: this.ready.size }; }
 
   /** Only the owner gets here. */
-  change({ on, block, allow, remove }) {
+  change({ on, safeSearch, block, allow, remove }) {
+    if (typeof safeSearch === 'boolean') this.safeSearch = safeSearch;
     if (typeof on === 'boolean') this.on_ = on;
     const site = block ?? allow ?? remove;
     if (site !== undefined) {
@@ -70,7 +86,7 @@ export class BlockList extends EventEmitter {
       if (block !== undefined) this.sites.push(name);
       if (allow !== undefined) this.allowed.push(name);
     }
-    writeFileSync(`${this.file}.new`, JSON.stringify({ on: this.on_, sites: this.sites, allowed: this.allowed }), { mode: 0o600 });
+    writeFileSync(`${this.file}.new`, JSON.stringify({ on: this.on_, safeSearch: this.safeSearch, sites: this.sites, allowed: this.allowed }), { mode: 0o600 });
     renameSync(`${this.file}.new`, this.file);
     this.emit('change');
     return this.describe();

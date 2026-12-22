@@ -124,7 +124,7 @@ export async function createSkerry(config, hooks = {}) {
       }
       return [];
     },
-    blocklist: (m) => (['on', 'block', 'allow', 'remove'].some((k) => k in m) ? blockList.change(m) : blockList.describe()),
+    blocklist: (m) => (['on', 'safeSearch', 'block', 'allow', 'remove'].some((k) => k in m) ? blockList.change(m) : blockList.describe()),
     movies: () => movies.describe(),
     movieAdd({ ref, name, size }) {
       try { const { id } = movies.add({ name, size }); return [movies.describe(), { t: 'movieAdded', ref, id }]; } catch (e) { return { t: 'movieAdded', ref, error: e.message }; }
