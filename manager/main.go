@@ -454,13 +454,29 @@ func (m *manager) useRemote(ctx context.Context, address, token string) error {
 // ---------------------------------------------------------------- Skerry on this computer
 
 func dockerState(ctx context.Context) string {
-	if _, err := exec.LookPath("docker"); err != nil {
+	if !findDocker(dockerFolders()) {
 		return "missing"
 	}
 	if quiet(exec.CommandContext(ctx, "docker", "version", "--format", "{{.Server.Version}}")).Run() != nil {
 		return "stopped"
 	}
 	return "ready"
+}
+
+// findDocker also looks in Docker's own folders: right after it is installed, programs do not
+// know about it until Windows restarts. The folder is added to this program's search path,
+// because Docker needs its other programs from there too.
+func findDocker(folders []string) bool {
+	if _, err := exec.LookPath("docker"); err == nil {
+		return true
+	}
+	for _, folder := range folders {
+		if _, err := exec.LookPath(filepath.Join(folder, "docker")); err == nil {
+			os.Setenv("PATH", os.Getenv("PATH")+string(os.PathListSeparator)+folder)
+			return true
+		}
+	}
+	return false
 }
 
 func (m *manager) composeCommand(ctx context.Context, args ...string) *exec.Cmd {

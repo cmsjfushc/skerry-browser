@@ -24,3 +24,5 @@ func sunshineInstalled() bool {
 }
 
 func startDocker() bool { return false }
+
+func dockerFolders() []string { return nil }

@@ -130,7 +130,7 @@ function draw(s) {
   $('problem').hidden = !s.problem || busy; $('problem').textContent = s.problem;
   const running = local && s.checks.some((c) => c.name === 'Skerry program' && c.ok);
   $('docker').hidden = !local || s.docker === 'ready' || busy; $('docker').textContent = s.docker === 'missing' ? 'Get Docker Desktop' : 'Start Docker';
-  $('start').hidden = !local || s.docker !== 'ready' || running || busy;
+  $('start').hidden = !local || running || busy;   // without Docker it says what is wrong
   $('open').hidden = !up; $('restart').hidden = $('stop').hidden = !running || busy; $('new-token').hidden = !local || !running || busy; $('codespaces').hidden = local || !/\.app\.github\.dev$/.test(s.address);
 
   $('people-box').hidden = !up; $('share-box').hidden = !local || !up;

@@ -37,11 +37,33 @@ func sunshineInstalled() bool {
 	return err == nil
 }
 
+// dockerHomes lists where Docker Desktop installs itself: for everybody, or for one person.
+func dockerHomes() []string {
+	var homes []string
+	if base := os.Getenv("ProgramFiles"); base != "" {
+		homes = append(homes, filepath.Join(base, "Docker", "Docker"))
+	}
+	if base := os.Getenv("LOCALAPPDATA"); base != "" {
+		homes = append(homes, filepath.Join(base, "Programs", "DockerDesktop"))
+	}
+	return homes
+}
+
+func dockerFolders() []string {
+	var folders []string
+	for _, home := range dockerHomes() {
+		folders = append(folders, filepath.Join(home, "resources", "bin"))
+	}
+	return folders
+}
+
 // startDocker opens Docker Desktop if it is installed.
 func startDocker() bool {
-	exe := filepath.Join(os.Getenv("ProgramFiles"), "Docker", "Docker", "Docker Desktop.exe")
-	if _, err := os.Stat(exe); err != nil {
-		return false
+	for _, home := range dockerHomes() {
+		exe := filepath.Join(home, "Docker Desktop.exe")
+		if _, err := os.Stat(exe); err == nil {
+			return exec.Command(exe).Start() == nil
+		}
 	}
-	return exec.Command(exe).Start() == nil
+	return false
 }
