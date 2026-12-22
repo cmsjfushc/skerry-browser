@@ -55,10 +55,32 @@ function meter() {
   };
 }
 
+// Used only when this computer's own name lookup gives no answer, which happens in Docker.
+// Cloudflare's family service: it does not return adult or harmful sites. A clear "no such
+// site" from the normal lookup is respected and never asked again here.
+const backup = new dns.Resolver({ timeout: 2000, tries: 2 });
+backup.setServers(['1.1.1.3', '1.0.0.3']);
+const backupLookup = async (name) => (await backup.resolve4(name)).map((address) => ({ address }));
+const PATIENCE = 2000;             // how long the normal lookup may take before the backup is asked, in ms
+
 /** Looks up names and connects to public addresses only. */
-export function publicNetwork({ lookup = dns.lookup, dial = (address, port) => net.connect({ host: address, port }), isPrivate = isPrivateAddress } = {}) {
+export function publicNetwork({ lookup = dns.lookup, second = backupLookup, dial = (address, port) => net.connect({ host: address, port }), isPrivate = isPrivateAddress } = {}) {
   const names = new Map();          // name -> { until, found }
   const speed = { lookup: meter(), connect: meter() };
+
+  let silentUntil = 0;              // the normal lookup did not answer, so skip it for a while
+  const missing = (e) => ['ENOTFOUND', 'ENODATA'].includes(e?.code);
+  async function resolveName(name) {
+    if (Date.now() > silentUntil) {
+      let timer;
+      const silent = new Promise((_, reject) => { timer = setTimeout(() => reject(Object.assign(new Error('no answer'), { code: 'EAI_AGAIN' })), PATIENCE); });
+      const normal = lookup(name, { all: true, family: 4 }).catch((e) => { if (missing(e)) return lookup(name, { all: true, family: 6 }); throw e; });
+      try { return await Promise.race([normal, silent]); } catch (e) { if (missing(e)) throw e; } finally { clearTimeout(timer); }
+    }
+    const list = await second(name);
+    silentUntil = Date.now() + REMEMBER;
+    return list;
+  }
 
   // A page can open a hundred connections to a few names. Each is looked up once, also when
   // they all ask at the same moment. IPv4 comes first: asking for both kinds at once is slow
@@ -67,8 +89,7 @@ export function publicNetwork({ lookup = dns.lookup, dial = (address, port) => n
     const known = names.get(name);
     if (known && known.until > Date.now()) return known.found;
     const began = performance.now();
-    const found = lookup(name, { all: true, family: 4 })
-      .catch(() => lookup(name, { all: true, family: 6 }))
+    const found = resolveName(name)
       .then((list) => { speed.lookup.add(performance.now() - began); return list; });
     if (names.size > 2000) names.clear();
     names.set(name, { until: Date.now() + REMEMBER, found });
@@ -128,6 +149,7 @@ export function publicNetwork({ lookup = dns.lookup, dial = (address, port) => n
 export async function startGuard(vpn = null, blockList = null) {
   const open = new Set();
   const network = publicNetwork();
+  let tested = { until: 0, result: null };
   const connect = async (name, port) => {
     if (blockList?.has(name)) throw new Error('blocked');
     const host = blockList?.route(name) ?? name;
@@ -191,6 +213,15 @@ export async function startGuard(vpn = null, blockList = null) {
   return {
     address: `127.0.0.1:${server.address().port}`,
     connect: connectNow,
+    /** What keeps websites from opening: '', 'vpn', 'names' or 'connect'. Tried at most twice a minute. */
+    async problem() {
+      if (vpn?.enabled && vpn.status.state !== 'on') return 'vpn';
+      if (tested.until < Date.now()) {
+        tested = { until: Date.now() + 30_000, result: connectNow('example.com', 443).then((s) => { s.destroy(); return ''; },
+          (e) => (/^(EAI_|ENOTFOUND|ENODATA|ESERVFAIL|ETIMEOUT|EREFUSED|ECONNREFUSED)/.test(e?.code) && e.syscall !== 'connect' ? 'names' : 'connect')) };
+      }
+      return tested.result;
+    },
     speed: () => ({ ...network.speed(), ...(vpn?.enabled ? { lookup: null, vpn: true } : {}) }),   // the VPN looks names up itself
     stop() { server.close(); server.closeAllConnections(); for (const s of open) s.destroy(); },
   };

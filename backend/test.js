@@ -522,8 +522,8 @@ test('names are looked up once and a silent address does not hold up a page', as
     lookup: async (name, { family }) => {
       asked.push(`${name} ${family}`);
       await new Promise((r) => setTimeout(r, 30));
-      if (name === 'six.example' && family === 4) throw new Error('ENOTFOUND');
-      if (name === 'gone.example') throw new Error('ENOTFOUND');
+      if (name === 'six.example' && family === 4) throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' });
+      if (name === 'gone.example') throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' });
       return { 'slow.example': [{ address: '192.0.2.1' }, { address: '192.0.2.2' }], 'home.example': [{ address: '192.168.1.1' }] }[name] || [{ address: '192.0.2.2' }];
     },
     dial: (address) => {
@@ -549,4 +549,25 @@ test('names are looked up once and a silent address does not hold up a page', as
   assert.ok(speed.lookup >= 25 && speed.connect !== null);
   sockets.forEach((s) => s.destroy());
   answering.close();
+});
+
+test('a second name lookup helps when the first gives no answer, and only then', async () => {
+  const server = net.createServer((s) => s.on('error', () => {})).listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  const fail = (code) => Promise.reject(Object.assign(new Error(code), { code }));
+  let normal = 0; const asked = [];
+  const network = publicNetwork({
+    lookup: (name) => { normal++; return name === 'none.example' ? fail('ENOTFOUND') : name === 'hangs.example' ? new Promise(() => {}) : fail('EAI_AGAIN'); },
+    second: async (name) => { asked.push(name); return [{ address: name === 'home.example' ? '10.0.0.1' : '192.0.2.2' }]; },
+    dial: () => net.connect(server.address().port, '127.0.0.1'),
+  });
+  await assert.rejects(network.connect('none.example', 443));
+  assert.deepEqual(asked, [], 'a clear no is respected');
+  const sockets = [await network.connect('hangs.example', 443)];
+  const before = normal;
+  sockets.push(await network.connect('again.example', 443));
+  assert.equal(normal, before, 'the silent lookup is skipped for a while');
+  await assert.rejects(network.connect('home.example', 443), /private/);
+  sockets.forEach((s) => s.destroy());
+  server.close();
 });

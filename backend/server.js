@@ -221,6 +221,7 @@ export async function createSkerry(config, hooks = {}) {
         people: listPeople().list, browsers: [...sessions.values()].filter((x) => x.browsing).length,
         memory: { used: memory - os.freemem(), total: memory },
         processor: Math.round(100 * os.loadavg()[0] / os.cpus().length),   // percent, over the last minute
+        problem: guard ? await Promise.race([guard.problem(), new Promise((r) => setTimeout(r, 1500, null))]) : null,
         network: guard?.speed() || null,                                  // typical times in ms, no addresses
       });
     }

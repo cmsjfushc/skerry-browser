@@ -113,6 +113,13 @@ function draw(s) {
   if (up && net && net.connect !== null) {
     checks.push({ name: 'Website speed', ok: (net.lookup ?? 0) < 400 && net.connect < 1000, text: `${net.lookup === null ? '' : `${net.lookup} ms to look up, `}${net.connect} ms to connect${net.vpn ? ' (VPN)' : ''}` });
   }
+  if (up && typeof e.problem === 'string') {
+    checks.push({ name: 'Internet inside Skerry', ok: !e.problem, text: {
+      '': 'Working', vpn: 'The VPN is on but not connected. In Skerry open Settings, VPN',
+      names: 'Docker cannot look up websites. Restart Docker, then your PC',
+      connect: 'Docker cannot reach websites. A firewall or antivirus may be blocking it',
+    }[e.problem] });
+  }
   if (up && Number.isFinite(e.processor)) checks.push({ name: 'Processor', ok: e.processor < 85, text: `${e.processor}% busy` });
   $('checks').replaceChildren(...checks.map((c) => el('div', { className: 'row' }, el('span', { className: `dot ${c.ok ? 'ok' : 'no'}` }), el('span', { textContent: c.name }), el('span', { className: 'soft small', textContent: c.text }))));
 }
