@@ -16,6 +16,7 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { BlockList } from './blocklist.js';
+import { Friends } from './friends.js';
 import { Accounts } from './google.js';
 import { startGuard } from './guard.js';
 import { Movies } from './movies.js';
@@ -80,6 +81,7 @@ export async function createSkerry(config, hooks = {}) {
   const blockList = new BlockList(config.dataDir, hooks.adultSites);
   const guard = vpn && await startGuard(vpn, blockList);
   const accounts = new Accounts(config.dataDir, token, { connect: guard?.connect, ...hooks.google });
+  const friends = new Friends(config.dataDir, () => [OWNER, ...people.guests].filter(({ id }) => accounts.has(id)).map(({ id, name }) => ({ id, name })));
   const movies = new Movies(config.dataDir);
   const tickets = new Map();       // one-time links for downloads and uploads
   const sessions = new Map();      // person id -> that person's own browser
@@ -129,7 +131,7 @@ export async function createSkerry(config, hooks = {}) {
     google: () => accounts.describe(),
     googleSetUp(m) { accounts.setUp(m); return accounts.describe(); },
     googleRequire({ on: wanted }) { accounts.require(wanted); return accounts.describe(); },
-    googleForget() { accounts.forget(); return accounts.describe(); },
+    googleForget() { accounts.forget(); friends.refresh(); return accounts.describe(); },
     googleCancel(m, ws) { ws.googleTurn = (ws.googleTurn || 0) + 1; return []; },
     async googleLink(m, ws) {
       const identity = await googleSignIn(ws);
@@ -137,6 +139,7 @@ export async function createSkerry(config, hooks = {}) {
       const first = !accounts.ready;
       try { accounts.link(OWNER.id, identity); } catch (e) { return { t: 'googleError', message: e.message }; }
       if (first) accounts.require(true);
+      friends.refresh();
       return [{ t: 'googleDone' }, accounts.describe()];
     },
     movies: () => movies.describe(),
@@ -159,6 +162,7 @@ export async function createSkerry(config, hooks = {}) {
     async uninvite({ person }) {
       if (!people.remove(String(person))) return listPeople();
       accounts.remove(person);
+      friends.forget(person);
       const session = sessions.get(person);
       sessions.delete(person);
       await session?.close(4003);
@@ -320,9 +324,9 @@ export async function createSkerry(config, hooks = {}) {
     let session = null;
     const deadline = setTimeout(() => ws.close(4001, 'No token'), 10_000);
     ws.on('error', () => {});
-    ws.on('close', () => { clearTimeout(deadline); session?.detach(ws); });
+    ws.on('close', () => { clearTimeout(deadline); if (person) friends.left(person.id, ws); session?.detach(ws); });
     ws.on('message', async (raw, binary) => {
-      if (binary) return;
+      if (binary) { if (session) friends.relay(person.id, raw); return; }
       let m;
       try { m = JSON.parse(raw); } catch { return; }
       if (!m || typeof m !== 'object') return;
@@ -332,6 +336,7 @@ export async function createSkerry(config, hooks = {}) {
             for (const reply of [await ownerOnly[m.t](m, ws)].flat()) if (ws.readyState === 1) ws.send(JSON.stringify(reply));
             return;
           }
+          if (friends.has(m.t)) return friends.live.get(person.id) === ws ? friends.handle(person.id, m) : undefined;
           return await session.handle(ws, m);
         }
         clearTimeout(deadline);
@@ -360,6 +365,7 @@ export async function createSkerry(config, hooks = {}) {
         person = found;
         session = sessionOf(found);
         await session.attach(ws, { owner: found.owner, name: found.owner ? '' : found.name, canRenew: found.owner && !config.token });
+        if (ws.readyState === 1) friends.joined(found.id, ws);
       } catch (e) { if (ws.readyState === 1) ws.send(JSON.stringify({ t: 'error', message: e.message })); }
     });
   }

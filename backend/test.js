@@ -13,6 +13,7 @@ import { startDesktop } from './session.js';
 import https from 'node:https';
 import { PassThrough } from 'node:stream';
 import { over } from './vpn.js';
+import { Friends } from './friends.js';
 import { Accounts, readIdentity } from './google.js';
 import { Saved } from './saved.js';
 import { Movies } from './movies.js';
@@ -630,4 +631,41 @@ test('requests over a connection of our own name the right host', () => {
   assert.equal(req.getHeader('host'), 'oauth2.googleapis.com');     // Google answers 404 to anything else
   req.on('error', () => {});
   req.destroy();
+});
+
+test('friends: both must agree, and nobody else can chat or watch', () => {
+  const folder = mkdtempSync(path.join(os.tmpdir(), 'skerry-friends-'));
+  const members = [{ id: 'owner', name: 'Owner' }, { id: 'a1', name: 'Ann' }, { id: 'b2', name: 'Bob' }];
+  const f = new Friends(folder, () => members);
+  const got = {};
+  for (const { id } of members) { got[id] = []; f.joined(id, { readyState: 1, bufferedAmount: 0, send: (m) => got[id].push(Buffer.isBuffer(m) ? m : JSON.parse(m)) }); }
+  const last = (id, t) => got[id].filter((m) => m.t === t).at(-1);
+  const pictures = (id) => got[id].filter(Buffer.isBuffer).length;
+  assert.throws(() => f.handle('a1', { t: 'chatSend', id: 'b2', text: 'hi' }), /not friends/);
+  assert.throws(() => f.handle('a1', { t: 'chatOpen', id: '../../token' }));
+  f.handle('a1', { t: 'friendAdd', id: 'b2' });
+  assert.throws(() => f.handle('a1', { t: 'shareStart', id: 'b2' }), /not friends/);
+  f.handle('b2', { t: 'friendAdd', id: 'a1' });
+  f.handle('a1', { t: 'chatSend', id: 'b2', text: ' hi\0 ' });
+  assert.equal(last('b2', 'chatItem').item.text, 'hi');
+  assert.equal(new Friends(folder, () => members).describe('b2').list.find((p) => p.id === 'a1').unread, 1);
+  assert.equal(last('owner', 'chatItem'), undefined);
+
+  const packet = (whole, at) => { const b = Buffer.alloc(20); b[0] = 3; b[1] = whole ? 1 : 0; b.writeUInt32LE(at, 2); return b; };
+  f.handle('a1', { t: 'shareStart', id: 'b2' });
+  assert.throws(() => f.handle('owner', { t: 'shareWatch', id: 'a1' }), /stopped sharing/);
+  f.handle('b2', { t: 'shareWatch', id: 'a1' });
+  f.relay('a1', packet(false, 1));
+  assert.equal(pictures('b2'), 0, 'starts with a whole picture');
+  f.relay('a1', packet(true, 2));
+  f.relay('a1', packet(false, 3));
+  f.relay('b2', packet(true, 4));                   // not sharing
+  assert.equal(pictures('b2'), 2);
+  assert.equal(pictures('a1') + pictures('owner'), 0);
+  f.handle('b2', { t: 'friendRemove', id: 'a1' });
+  assert.ok(last('b2', 'shareOver') && last('a1', 'shareEnd'));
+  f.relay('a1', packet(true, 5));
+  assert.equal(pictures('b2'), 2);
+  assert.equal(readdirSync(path.join(folder, 'chats')).length, 0);
+  rmSync(folder, { recursive: true });
 });

@@ -69,6 +69,7 @@ export class Accounts {
   /** True once the owner has signed in, which proves that the setup works. */
   get ready() { return !!this.data.client && !!this.data.links.owner; }
   get required() { return this.ready && this.data.required; }
+  has(person) { return !!this.data.client && !!this.data.links[person]; }
   email(person) { return this.data.links[person]?.email || ''; }
   describe() { return { t: 'google', setUp: !!this.data.client, ready: this.ready, required: this.required, email: this.email('owner') }; }
 

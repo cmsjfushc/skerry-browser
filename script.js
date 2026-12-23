@@ -190,6 +190,7 @@ const engine = {
 
   setState(state) {
     this.state = state;
+    if (state !== 'ready') social.offline();
     if (state !== 'ready') for (const tab of tabs) { tab.remote = false; tab.loading = false; }
     if (state === 'denied' || state === 'elsewhere') this.retry = 0;
     render();
@@ -204,6 +205,7 @@ const engineText = () => ({
 function receive(m) {
   switch (m.t) {
     case 'saved': sync.receive(m); break;
+    case 'friends': case 'chat': case 'chatItem': case 'chatTyping': case 'shareWatchers': case 'shareWhole': case 'shareGot': case 'shareSlow': case 'shareEnd': case 'shareOver': social.receive(m); break;
     case 'savedOne': sync.confirmed(m); break;
     case 'welcome': {
       sync.live = false;
@@ -306,6 +308,7 @@ let drawing = Promise.resolve();
 
 function receiveBinary(buffer) {
   const [type, tag] = new Uint8Array(buffer, 0, 2);
+  if (type === 3 || type === 4) return social.packet(buffer);
   if (type === 2) return sound.play(new Int16Array(buffer.slice(2)), tag);
   const jpeg = new Blob([new Uint8Array(buffer, 2)], { type: 'image/jpeg' });
   drawing = drawing.then(async () => {
@@ -324,7 +327,7 @@ function receiveBinary(buffer) {
 }
 
 const sound = {
-  context: null, gain: null, next: [0, 0],
+  context: null, gain: null, next: [0, 0, 0],     // regular tabs, private tabs, a friend's shared screen
   /** Browsers only allow sound after a click or key press, so this runs on the first one. */
   unlock() {
     if (!sound.context && window.AudioContext) {
@@ -1973,6 +1976,9 @@ const actions = {
   bookmark: bookmarkCurrent,
   downloads: () => openPage('downloads'),
   mute: () => setSetting('muted', !settings.muted),
+  friends: () => social.toggle(),
+  watchClose: () => social.leave(),
+  shareStop: () => social.stop(),
   fullscreen: () => (document.fullscreenElement ? document.exitFullscreen() : $('#stage').requestFullscreen?.().catch(() => toast('Full screen is not available here.'))),
   keyboard: () => keys.focus(),
   findPrevious: () => find(true),
@@ -2019,6 +2025,7 @@ const actions = {
       ['expand', 'Full screen', actions.fullscreen],
       [dark ? 'sun' : 'moon', dark ? 'Light mode' : 'Dark mode', () => setSetting('theme', dark ? 'light' : 'dark')],
       null,
+      ...(engine.ready ? [['friends', 'Friends and chat', () => social.toggle(true)]] : []),
       ...(engine.ready && engine.owner ? [['plus', 'Invite a friend', invite]] : []),
       ['engine', engine.ready ? 'Engine connected' : 'Connect an engine', () => (engine.state === 'none' || engine.state === 'denied' ? connectDialog() : openPage('settings'))],
       ['settings', 'Settings', () => openPage('settings')],

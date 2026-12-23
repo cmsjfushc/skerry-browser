@@ -146,6 +146,14 @@ Everyone gets a separate Chromium with their own tabs, logins and downloads. Bef
 - **Memory is limited.** Up to 3 people can be connected at once by default (`MAX_PEOPLE`). You can always connect. For more people, use a bigger machine.
 - **GitHub's terms** say Codespaces is for developing the project, not for hosting a service for others. For regular use by several people, run the engine on your own computer or a server (option B).
 
+### Friends, chat and screen sharing
+
+Everyone who signed in with Google gets a **Friends** button at the top. Press **Add friend**, and once the other person accepts you can chat and share your screen.
+
+- Chats are saved on your engine's computer (`chats/`, the last 500 messages per pair), so messages arrive later if someone is offline. Whoever runs the engine could read them. Removing a friend deletes the chat for both.
+- Shared screens go through the engine and are never saved. Friends do not learn each other's internet address. If a connection is too slow, pictures are skipped so that it stays live.
+- Sharing needs Chrome, Edge or Brave on a computer. Phones can watch, but phone browsers do not let websites share the screen. Sound is only shared if the browser offers it: for a tab, or for the whole screen on Windows.
+
 ## 6. Skerry Manager for Windows
 
 `Skerry-Manager.exe` shows whether Skerry is up, what is not working and how many people are on. It has two choices:

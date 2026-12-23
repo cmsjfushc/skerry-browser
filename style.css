@@ -255,3 +255,30 @@ dialog p { white-space: pre-wrap; overflow-wrap: anywhere; } dialog .btns { just
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition: none !important; } .s-wave { animation: none !important; } .spinner { animation-duration: 1.5s !important; } }
 
 .field.code { font: 700 26px/1.3 ui-monospace, Consolas, monospace; letter-spacing: .12em; text-align: center; }
+
+/* ---------- friends, chat, shared screens ---------- */
+.middle { position: relative; flex: 1; min-height: 0; display: flex; }
+#stage { min-width: 0; }
+#friends-count { position: absolute; top: 1px; right: 0; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 10px; line-height: 16px; text-align: center; }
+#friends { flex: none; width: 330px; display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow: auto; padding: 12px 14px; background: var(--card); border-left: 1px solid var(--line); }
+#friends h3 { margin-top: 10px; font-size: 13px; color: var(--soft); font-weight: 600; }
+.friends-head { display: flex; align-items: center; gap: 6px; } .friends-head h2 { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.friend { display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px 6px; border-radius: 12px; text-align: left; } button.friend:hover { background: var(--hover); }
+.friend > div { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; } .friend small { display: block; color: var(--soft); font-weight: 400; font-size: 12.5px; }
+.face { position: relative; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: var(--hover); font-weight: 650; flex: none; }
+.face.online::after { content: ""; position: absolute; right: 0; bottom: 0; width: 10px; height: 10px; border-radius: 50%; background: #2f9e5b; border: 2px solid var(--card); }
+.count { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: var(--on-accent); font-size: 12px; line-height: 20px; text-align: center; }
+.textlink { padding: 0; color: var(--accent); text-decoration: underline; text-align: left; overflow-wrap: anywhere; } .fine { font-size: 12.5px; }
+.chat-tools { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; } .chat-tools > span { flex: 1; } .chat-tools .btn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 11px; } .chat-tools .btn svg { width: 17px; }
+#chat-items { flex: 1; min-height: 120px; overflow: auto; display: flex; flex-direction: column; gap: 5px; overscroll-behavior: contain; }
+.chat-item { max-width: 84%; align-self: flex-start; padding: 7px 12px; border-radius: 15px 15px 15px 5px; background: var(--hover); }
+.chat-item p { white-space: pre-wrap; overflow-wrap: anywhere; } .chat-item time { display: block; font-size: 10.5px; opacity: .7; }
+.chat-item.mine { align-self: flex-end; border-radius: 15px 15px 5px 15px; background: var(--accent); color: var(--on-accent); } .mine .textlink { color: inherit; } .mine time { text-align: right; opacity: .9; }
+.chat-day { align-self: center; padding: 6px; font-size: 12px; color: var(--soft); }
+#chat-typing { min-height: 18px; font-size: 12px; }
+.chat-form { display: flex; align-items: end; gap: 6px; } .chat-form textarea { flex: 1; min-width: 0; resize: none; field-sizing: content; max-height: 130px; font-size: 15px; }
+#watch { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: #0b1113; color: #fff; }
+#watch-canvas { flex: 1; min-height: 0; width: 100%; object-fit: contain; } #watch-text { position: absolute; inset: 45% 0 auto; text-align: center; pointer-events: none; }
+.watch-bar { display: flex; align-items: center; gap: 6px; padding: 6px 12px; } .watch-bar span { flex: 1; font-weight: 600; } .watch-bar .icon:hover, .watch-bar .btn { background: rgb(255 255 255 / .15); }
+#sharing { position: fixed; z-index: 45; left: 50%; bottom: 18px; translate: -50%; display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 24px); padding: 8px 8px 8px 16px; border-radius: 16px; background: var(--card); border: 2px solid var(--accent); box-shadow: var(--shadow); }
+@media (max-width: 720px) { #friends { position: absolute; inset: 0; z-index: 7; width: auto; border: 0; } .chat-form textarea { font-size: 16px; } #sharing { bottom: 74px; } }
