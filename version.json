@@ -1,1 +1,1 @@
-{ "version": "202612222358", "sha256": "22b2bd31a143fb63b01771df748f57154d100eeeb49156bd70908748e67382c6", "notes": "You and your friends can now sign in with Google. Set it up in Skerry under Settings, Google sign-in." }
+{ "version": "202612230029", "sha256": "28127bbc7021008f91e95b9c4811558176806461af3c8418c0ddf465947df02b", "notes": "Fixed: Google sign-in said that Google refused to start." }
