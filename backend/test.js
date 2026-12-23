@@ -10,6 +10,9 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import WebSocket from 'ws';
 import { startDesktop } from './session.js';
+import https from 'node:https';
+import { PassThrough } from 'node:stream';
+import { over } from './vpn.js';
 import { Accounts, readIdentity } from './google.js';
 import { Saved } from './saved.js';
 import { Movies } from './movies.js';
@@ -619,4 +622,12 @@ test('Google accounts: only checked answers count, and each belongs to one perso
   later.remove('friend'); assert.equal(later.find(theirs), null); assert.equal(later.personOf({ sub: '2' }), null);
   assert.ok(!JSON.stringify(later.describe()).includes('GOCSPX'));
   rmSync(folder, { recursive: true });
+});
+
+test('requests over a connection of our own name the right host', () => {
+  const url = new URL('https://oauth2.googleapis.com/token');
+  const req = https.request(url, over(url, new PassThrough()));
+  assert.equal(req.getHeader('host'), 'oauth2.googleapis.com');     // Google answers 404 to anything else
+  req.on('error', () => {});
+  req.destroy();
 });

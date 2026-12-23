@@ -8,6 +8,7 @@ import https from 'node:https';
 import http from 'node:http';
 import path from 'node:path';
 import tls from 'node:tls';
+import { over } from './vpn.js';
 
 const URLS = { code: 'https://oauth2.googleapis.com/device/code', token: 'https://oauth2.googleapis.com/token' };
 const digest = (s) => createHash('sha256').update(String(s)).digest('hex');
@@ -22,8 +23,8 @@ async function post(address, form, connect) {
   if (socket && secure) socket = tls.connect({ socket, servername: url.hostname });
   return new Promise((resolve, reject) => {
     const req = (secure ? https : http).request(url, {
-      method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(body) },
-      ...(socket ? { createConnection: () => socket } : { agent: false }),
+      ...over(url, socket), method: 'POST',
+      headers: { ...over(url, socket).headers, 'Content-Type': 'application/x-www-form-urlencoded', 'Content-Length': Buffer.byteLength(body) },
     }, (res) => {
       let text = '';
       res.setEncoding('utf8');
@@ -132,7 +133,7 @@ export class Accounts {
       const start = await ask(this.urls.code, { client_id: client.id, scope: 'openid email' });
       if (!start.device_code) {
         throw new Error(start.error === 'invalid_client' || start.error === 'unauthorized_client'
-          ? 'Google does not accept the client ID. It must be of the type “TVs and Limited Input devices”.' : 'Google refused to start the sign-in. Check the setup in Settings.');
+          ? 'Google does not accept the client ID. It must be of the type “TVs and Limited Input devices”.' : `Google refused to start the sign-in (${String(start.error || start.error_code || 'no reason given').slice(0, 60)}). Check the setup in Settings.`);
       }
       show({ t: 'googleCode', code: start.user_code, url: start.verification_url });
       let pause = Math.max(1, Number(start.interval) || 5);

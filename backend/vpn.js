@@ -249,6 +249,9 @@ async function listening(port, wanted) {
   throw new Error('The VPN program did not start.');
 }
 
+/** Options for a request over a connection that is already open. Node would otherwise put the wrong port in the Host header. */
+export const over = (url, socket) => (socket ? { createConnection: () => socket, headers: { Host: url.host } } : { agent: false });
+
 /**
  * A small download. With `connect` it uses that connection and never makes one of its own.
  * Do not add an `agent` next to createConnection: Node would then ignore our connection.
@@ -259,7 +262,7 @@ export async function fetchText(address, connect, ms = 5000) {
   let socket = connect && await connect(url.hostname, Number(url.port) || (secure ? 443 : 80));
   if (socket && secure) socket = tls.connect({ socket, servername: url.hostname });
   return new Promise((resolve, reject) => {
-    const req = (secure ? https : http).get(url, socket ? { createConnection: () => socket } : { agent: false }, (res) => {
+    const req = (secure ? https : http).get(url, over(url, socket), (res) => {
       if (res.statusCode !== 200) { req.destroy(); return reject(new Error(`status ${res.statusCode}`)); }
       let text = '';
       res.setEncoding('utf8');

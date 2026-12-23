@@ -1,1 +1,1 @@
-You and your friends can now sign in with Google. Set it up in Skerry under Settings, Google sign-in.
+Fixed: Google sign-in said that Google refused to start.
