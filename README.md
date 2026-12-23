@@ -187,7 +187,7 @@ You and your friends can sign in with a Google account instead of keys. Google n
 1. Open <https://console.cloud.google.com/auth/clients> with your own Google account and make a project, for example `Skerry`.
 2. If it asks, press **Get started**: app name `Skerry`, your email address, **External**, then create it.
 3. Press **Create client**, choose **TVs and Limited Input devices**, and create it. Copy the **client ID** and the **client secret**. The secret is a password: do not put it in this repository.
-4. Under **Audience**, press **Publish app**, or add each friend's Google address as a test user.
+4. Under **Branding**, fill in the home page and `privacy.html` addresses of your GitHub Pages site, add its domain (`<name>.github.io`) and save. Then press **Publish app** under **Audience**. Without publishing, add each friend's Google address there as a test user.
 5. In Skerry open **Settings, Google sign-in, Set up**, paste both, then press **Sign in with Google**.
 
 From then on a friend opens the invite link once and signs in. On other devices they only need their Google account. An account that was not invited is refused. Your key keeps working, so you cannot be locked out.
